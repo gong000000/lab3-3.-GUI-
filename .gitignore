@@ -1,0 +1,8 @@
+# 빌드 결과물
+c/bin/
+c/www/cgi-bin/*.cgi
+*.o
+*.out
+
+# 실습 자료(교재 PDF)는 저장소에 올리지 않는다.
+*.pdf

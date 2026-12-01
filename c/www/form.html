@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CGI GET/POST 테스트</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <h1>CGI GET / POST 테스트</h1>
+      <p>같은 CGI 프로그램(<code>/cgi-bin/echo.cgi</code>)에 GET과 POST로 데이터를 보내 봅니다.</p>
+    </header>
+
+    <section class="panel">
+      <h2>GET 요청</h2>
+      <p>입력한 값이 URL의 쿼리 문자열(<code>?name=...&amp;message=...</code>)로 전달됩니다.</p>
+      <form action="/cgi-bin/echo.cgi" method="get">
+        <label>
+          이름
+          <input type="text" name="name" value="류동엽" required>
+        </label>
+        <label>
+          메시지
+          <textarea name="message" required>GET 방식으로 보낸 메시지입니다.</textarea>
+        </label>
+        <div class="actions">
+          <button type="submit">GET으로 보내기</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>POST 요청</h2>
+      <p>입력한 값이 요청 본문(<code>application/x-www-form-urlencoded</code>)으로 전달됩니다.</p>
+      <form action="/cgi-bin/echo.cgi" method="post">
+        <label>
+          이름
+          <input type="text" name="name" value="류동엽" required>
+        </label>
+        <label>
+          메시지
+          <textarea name="message" required>POST 방식으로 보낸 메시지입니다.</textarea>
+        </label>
+        <label>
+          관심 분야
+          <select name="topic">
+            <option value="thread">쓰레드</option>
+            <option value="socket" selected>소켓</option>
+            <option value="gui">GUI</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button type="submit">POST로 보내기</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <a class="btn secondary" href="/">홈으로</a>
+    </section>
+
+    <footer>
+      류동엽 · 20223154 · 컴퓨터소프트웨어공학과
+    </footer>
+  </main>
+</body>
+</html>
