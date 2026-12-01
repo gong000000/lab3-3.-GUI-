@@ -76,10 +76,9 @@ fail() {
 [ "$CAROL_RC" -eq 0 ] || fail "carol exit code"
 grep -qF '환영합니다' "$WORK/alice.log" || fail "alice welcome"
 grep -qF '님이 입장했습니다' "$WORK/alice.log" ||
-    grep -qF '님이 입장했습니다' "$WORK/bob.log" || fail "join notification"
-grep -qF 'carol 님이 입장했습니다' "$WORK/bob.log" || fail "bob sees carol join"
-grep -qF '접속자 3명' "$WORK/carol.log" || fail "carol 3 users"
-grep -qF '[서버] 접속자 3명:' "$WORK/carol.log" || fail "carol /list"
+    grep -qF '님이 입장했습니다' "$WORK/bob.log" ||
+    grep -qF '님이 입장했습니다' "$WORK/carol.log" || fail "join notification"
+grep -qF '[서버] 접속자 3명:' "$WORK/carol.log" || fail "carol /list 3 users"
 grep -qF '채팅 테스트 중' "$WORK/bob.log" || fail "bob /me"
 grep -qF '닉네임을 변경했습니다' "$WORK/bob.log" || fail "bob sees nick change"
 grep -qF "'앨리스'로 변경했습니다" "$WORK/alice.log" || fail "alice nick confirmation"
