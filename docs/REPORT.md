@@ -280,114 +280,579 @@ GUI 편집기 시험은 Xvfb 가상 디스플레이에서 편집기를 실행하
 
 ## 4. 구현 및 실행 결과
 
-### 4.1 1번 — GitHub 저장소 구성
+이 장에서는 1번부터 9번까지의 구현을 **설계 의도, 핵심 자료구조, 실제 코드,
+실행 결과와 검증** 순서로 설명한다. 코드 인용은 저장소의 실제 소스에서
+발췌한 것이며, 전체 소스는 `c/` 디렉터리에서 확인할 수 있다.
 
-1번 과제는 GitHub 저장소를 생성하고 모든 실습 프로그램을 업로드하는 것이다.
-저장소 `lab3-3.-GUI-`의 `main` 브랜치에 소스, CGI, 웹 문서, 테스트,
-보고서를 커밋하였다. 그림 1은 저장소의 파일 구성과 최근 커밋 이력을 보여
-준다.
+### 4.0 구현 개요
+
+구현은 다음과 같이 역할을 분리하였다.
+
+- **쓰레드 계층**: `pthread`를 사용하는 2~4번 프로그램
+- **소켓 계층**: TCP 에코(5번), `epoll` 채팅(6번), HTTP/CGI(7번)
+- **GUI 계층**: GTK+ 3 위젯(8번), 파일 편집기(9번)
+- **검증 계층**: `tests/`의 자동 테스트와 `docs/screenshots/`의 실행 캡처
+
+모든 C 프로그램은 `-std=gnu11 -Wall -Wextra -Werror -g -D_GNU_SOURCE
+-pthread`로 빌드한다. 경고를 오류로 처리하므로, 컴파일 단계에서 타입
+불일치나 사용하지 않는 변수 같은 문제를 즉시 발견할 수 있다. 최상위
+`Makefile`은 `c/Makefile`로 빌드를 위임하고, `make test`는 쓰레드·소켓·
+채팅·HTTP·GUI 편집기 테스트를 순서대로 실행한다.
+
+### 4.1 1번 — GitHub 저장소와 빌드 체계
+
+#### 4.1.1 저장소 구조
+
+저장소는 소스와 산출물을 분리하였다. `c/`에는 C 소스와 HTTP 문서 루트가,
+`cgi/`에는 CGI 소스가, `docs/`에는 보고서와 실행 캡처가, `tests/`에는 자동
+테스트가 위치한다. 빌드 산출물인 `c/bin/`과 `c/www/cgi-bin/echo.cgi`는
+`.gitignore`로 제외하여 소스 저장소가 실행 파일로 오염되지 않도록 하였다.
+
+```text
+lab3/
+├── Makefile
+├── c/
+│   ├── Makefile
+│   ├── 02_thread_basic.c
+│   ├── 03_bounded_buffer.c
+│   ├── 04_hello_threads.c
+│   ├── 05_socket_basic.c
+│   ├── 06_chat_server.c
+│   ├── 06_chat_client.c
+│   ├── 07_http_server.c
+│   ├── 08_gtk_basic.c
+│   ├── 09_gtk_editor.c
+│   └── www/
+├── cgi/echo.c
+├── docs/
+└── tests/
+```
+
+기능 단위로 커밋을 분리하여, 구현 변경과 테스트·문서 변경을 추적할 수
+있도록 하였다. 그림 1은 GitHub 저장소의 파일 목록과 커밋 이력이다.
 
 ![그림 1. 1번 GitHub 저장소 화면](screenshots/01_github.png)
 
-저장소에는 기능 단위로 커밋을 분리하여, 구현·테스트·문서 변경 이력을
-추적할 수 있도록 하였다.
+#### 4.1.2 빌드와 테스트 자동화
+
+`c/Makefile`은 코어 프로그램, CGI, GTK 프로그램을 각각의 타깃으로
+분리한다. GTK 개발 패키지가 없는 환경에서는 `pkg-config --libs gtk+-3.0`의
+결과가 비어 있으므로 GTK 타깃만 자동으로 제외된다.
+
+```make
+CORE_SOURCES := 02_thread_basic.c 03_bounded_buffer.c \
+                04_hello_threads.c 05_socket_basic.c \
+                06_chat_server.c 06_chat_client.c \
+                07_http_server.c
+GTK_SOURCES  := 08_gtk_basic.c 09_gtk_editor.c
+GTK_LIBS     := $(shell pkg-config --libs gtk+-3.0 2>/dev/null)
+
+all: core cgi $(if $(strip $(GTK_LIBS)),gtk)
+```
+
+테스트는 셸 스크립트로 자동화하였다. 각 테스트는 프로그램을 실제로
+실행하고, 종료 코드와 출력 문자열을 검사한다. HTTP 테스트는 서버를
+백그라운드로 실행한 뒤 `curl`과 Python 소켓 클라이언트로 요청을 보내고,
+마지막에 서버를 종료한다. GUI 테스트는 Xvfb와 xdotool을 사용해 실제
+이벤트를 전달한다.
+
+```bash
+make            # 코어 + CGI + GTK
+make test       # thread/socket/chat/http/editor 테스트
+make clean      # c/bin, CGI 산출물 제거
+```
+
+#### 4.1.3 검증 결과
+
+`make test`는 다음 다섯 테스트를 모두 통과한다.
+
+```text
+[PASS] thread_test.sh
+[PASS] socket_test.sh
+[PASS] chat_test.sh
+[PASS] http_test.sh
+[PASS] editor_test.sh
+모든 테스트를 통과했습니다.
+```
 
 ### 4.2 2번 — 쓰레드 함수 연습
 
-2번 프로그램은 `pthread_create()`로 4개의 작업 쓰레드를 생성하고,
-1부터 1,000,000까지의 합을 구간별로 나누어 계산한 뒤 `pthread_join()`으로
-결과를 합산한다. 공유 변수 `total_sum`은 뮤텍스로 보호하고,
-`pthread_once()`를 사용해 공용 초기화가 쓰레드 중 한 번만 수행되도록 하였다.
+#### 4.2.1 설계
+
+2번 프로그램은 1부터 N까지의 합을 T개의 작업 쓰레드에 분배한다. 각
+쓰레드는 중복 없이 연속된 구간을 담당하며, 자신의 부분합을 계산한 뒤
+뮤텍스로 보호된 전역 합계에 더한다. 작업 단위는 다음 구조체로 표현한다.
+
+```c
+typedef struct {
+    int id;
+    long long start;
+    long long end;
+    long long partial_sum;
+} worker_arg_t;
+```
+
+구간은 `N / T`를 기본 크기로 하고, 나머지 `N % T`를 앞쪽 쓰레드에 하나씩
+더 배분한다. 따라서 모든 구간의 크기는 최대 1만큼만 차이 나고, 합이 정확히
+N이 된다.
+
+```c
+long long chunk = limit / thread_count;
+long long remainder = limit % thread_count;
+long long next = 1;
+
+for (int i = 0; i < thread_count; i++) {
+    long long count = chunk + (i < remainder ? 1 : 0);
+    args[i].start = next;
+    args[i].end = next + count - 1;
+    next += count;
+    pthread_create(&threads[i], NULL, worker, &args[i]);
+}
+```
+
+#### 4.2.2 핵심 구현
+
+각 작업 쓰레드는 `pthread_once()`로 공용 초기화를 한 번만 수행한 뒤
+부분합을 계산한다. 공유 변수 `total_sum`에 대한 갱신은 임계 구역으로
+보호한다.
 
 ```c
 pthread_once(&once_control, init_once);
 
+long long sum = 0;
+for (long long i = work->start; i <= work->end; i++) {
+    sum += i;
+}
+
 pthread_mutex_lock(&sum_lock);
-total_sum += partial_sum;
+total_sum += sum;
 pthread_mutex_unlock(&sum_lock);
 ```
 
-그림 2에서 각 쓰레드의 부분합과 최종 합계가 예상값 `500000500000`과
-일치함을 확인할 수 있다.
+메인 쓰레드는 `pthread_create()`로 작업 쓰레드를 만든 뒤
+`pthread_join()`으로 모든 쓰레드가 종료될 때까지 기다린다. 계산이 끝나면
+`N(N+1)/2`로 기대값을 구해 실제 합계와 비교하고, 일치하지 않으면 프로그램
+종료 코드를 실패로 반환한다.
+
+```c
+long long expected = limit * (limit + 1) / 2;
+return total_sum == expected ? EXIT_SUCCESS : EXIT_FAILURE;
+```
+
+계산량은 O(N), 추가 메모리는 쓰레드 수 T에 대해 O(T)이다. 임계 구역은
+부분합을 더하는 짧은 구간에만 존재하므로, 쓰레드 수가 늘어나도 합산
+자체는 병렬로 수행된다.
+
+#### 4.2.3 실행 결과와 검증
+
+4개 쓰레드, N=1,000,000으로 실행한 결과는 그림 2와 같다. 각 쓰레드가
+25만 개 내외의 정수를 담당했고, 최종 합계가 기대값
+`500000500000`과 일치하였다. `pthread_once()`가 출력한 초기화 메시지도
+한 번만 나타나 공용 초기화가 정확히 한 번 수행되었음을 확인할 수 있다.
 
 ![그림 2. 2번 쓰레드 합계 실행 결과](screenshots/02_thread_basic.png)
 
+검증 포인트는 다음과 같다.
+
+- 구간의 합집합이 1~N 전체와 일치하는가
+- 공유 합계가 뮤텍스로 보호되는가
+- 모든 쓰레드가 `pthread_join()`으로 회수되는가
+- 최종 결과가 수학적 기대값과 일치하는가
+
 ### 4.3 3번 — 생산자-소비자와 제한 버퍼
 
-3번 프로그램은 크기가 고정된 원형 큐를 공유하는 생산자-소비자 문제를
-구현한다. 생산자와 소비자는 각각 2명 이상 생성할 수 있으며, 실행 인자로
-생산자 수, 소비자 수, 버퍼 크기, 생산자당 항목 수를 지정할 수 있다.
+#### 4.3.1 자료구조와 불변식
 
-동기화에는 뮤텍스 1개와 조건변수 2개를 사용한다. 생산자는 버퍼가 가득 차면
-`not_full`에서 대기하고, 소비자는 버퍼가 비면 `not_empty`에서 대기한다.
-마지막 생산자가 종료되면 `producers_done`을 설정하고 `not_empty`를
-브로드캐스트하여 소비자가 남은 항목을 모두 처리한 뒤 종료하도록 하였다.
+제한 버퍼는 고정 크기 원형 큐로 구현하였다. 생산자와 소비자가 같은
+구조체를 공유하며, 뮤텍스 1개와 조건변수 2개로 상태를 보호한다.
 
 ```c
+typedef struct {
+    item_t slots[MAX_SLOTS];
+    int capacity;
+    int head;
+    int tail;
+    int count;
+
+    int producers_done;
+    int producer_count;
+    long long produced;
+    long long consumed;
+
+    pthread_mutex_t lock;
+    pthread_cond_t not_empty;
+    pthread_cond_t not_full;
+} bounded_buffer_t;
+```
+
+자료구조는 다음 불변식을 만족해야 한다.
+
+- `0 ≤ count ≤ capacity`
+- `tail = (head + count) % capacity`
+- 생산은 `tail`에서, 소비는 `head`에서 일어나므로 FIFO 순서가 유지된다
+- 모든 쓰레드가 종료한 뒤 `produced = consumed = producer_count × items`
+  이고 `count = 0`이다
+
+#### 4.3.2 생산자와 소비자의 동기화
+
+생산자는 버퍼가 가득 차면 `not_full`에서 기다린다. 대기에서 깨어난 뒤에도
+조건을 다시 검사하는 `while` 루프를 사용하여 가짜 기상과 다른 쓰레드의
+선점에 대비하였다.
+
+```c
+pthread_mutex_lock(&buffer->lock);
 while (buffer->count == buffer->capacity) {
     pthread_cond_wait(&buffer->not_full, &buffer->lock);
 }
 
+buffer->slots[buffer->tail] = item;
+buffer->tail = (buffer->tail + 1) % buffer->capacity;
+buffer->count++;
+buffer->produced++;
+
+pthread_cond_signal(&buffer->not_empty);
+pthread_mutex_unlock(&buffer->lock);
+```
+
+소비자는 버퍼가 비어 있고 생산이 끝나지 않았으면 `not_empty`에서 기다린다.
+생산이 모두 끝났고 버퍼도 비었으면 종료한다. 소비 후에는 `not_full`을
+신호하여 대기 중인 생산자를 깨운다.
+
+```c
 while (buffer->count == 0 && !buffer->producers_done) {
     pthread_cond_wait(&buffer->not_empty, &buffer->lock);
 }
+if (buffer->count == 0 && buffer->producers_done) {
+    pthread_mutex_unlock(&buffer->lock);
+    break;
+}
+
+item_t item = buffer->slots[buffer->head];
+buffer->head = (buffer->head + 1) % buffer->capacity;
+buffer->count--;
+buffer->consumed++;
+pthread_cond_signal(&buffer->not_full);
+pthread_mutex_unlock(&buffer->lock);
 ```
 
-그림 3은 버퍼 2칸, 생산자 3명, 소비자 3명, 생산자당 4개 항목으로 실행한
-결과이다. 생산 12개, 소비 12개, 남은 항목 0개로 모든 항목이 유실 없이
-처리되었음을 확인할 수 있다.
-
-![그림 3. 3번 생산자-소비자 실행 결과](screenshots/03_bounded_buffer.png)
-
-### 4.4 4번 — 부모/자식 쓰레드의 교대 실행
-
-4번 프로그램은 메인 쓰레드를 부모, 새로 생성한 쓰레드를 자식으로 두고 두
-쓰레드가 1초마다 번갈아 `hello parent`와 `hello child`를 출력하도록 한다.
-요구사항에 따라 이진 플래그 `turn` 하나와 뮤텍스, 조건변수 하나를 사용한다.
-
-각 쓰레드는 자신의 차례가 될 때까지 조건변수에서 대기하고, 차례가 되면
-1초 잠든 뒤 메시지를 출력하고 플래그를 상대 값으로 바꾼 뒤
-`pthread_cond_broadcast()`로 상대를 깨운다.
+종료 프로토콜은 마지막 생산자가 담당한다. 마지막 생산자가
+`producers_done`을 증가시키고 `not_empty`를 브로드캐스트하면, 버퍼에 남은
+항목을 소비한 소비자들이 차례로 종료한다.
 
 ```c
-while (state->turn != my_turn) {
-    pthread_cond_wait(&state->cond, &state->lock);
+buffer->producers_done++;
+if (buffer->producers_done == buffer->producer_count) {
+    pthread_cond_broadcast(&buffer->not_empty);
 }
 ```
 
-그림 4에서 메시지가 정확히 1초 간격으로 부모와 자식 사이를 번갈아
-출력되는 것을 확인할 수 있다.
+#### 4.3.3 실행 결과와 검증
+
+버퍼 2칸, 생산자 3명, 소비자 3명, 생산자당 4개 항목으로 실행한 결과는
+그림 3과 같다. 버퍼가 가득 차서 생산자가 대기하는 상황이 실제로 발생했고,
+최종적으로 생산 12개, 소비 12개, 남은 항목 0개를 기록하였다.
+
+![그림 3. 3번 생산자-소비자 실행 결과](screenshots/03_bounded_buffer.png)
+
+검증은 다음과 같이 수행하였다.
+
+- 생산 항목 수와 소비 항목 수가 모두 `생산자 수 × 생산자당 항목 수`인가
+- 소비자별 소비 합계가 전체 소비 수와 일치하는가
+- 종료 후 버퍼에 남은 항목이 0인가
+- 버퍼가 가득 찼을 때 생산자가, 비었을 때 소비자가 실제로 대기하는가
+
+### 4.4 4번 — 부모/자식 쓰레드의 교대 실행
+
+#### 4.4.1 공유 상태
+
+4번 프로그램은 메인 쓰레드를 부모, 새로 만든 쓰레드를 자식으로 둔다.
+요구사항에 따라 **하나의 이진 플래그**와 뮤텍스, 조건변수 하나를 사용한다.
+
+```c
+typedef struct {
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    int turn;          /* 0 = parent, 1 = child */
+    int rounds;
+    double start_time;
+} shared_state_t;
+```
+
+`turn`은 오직 두 값만 가지며, 현재 출력할 차례를 나타낸다. 각 쓰레드는
+자신의 차례가 될 때까지 조건변수에서 기다리고, 차례가 되면 1초 잠든 뒤
+메시지를 출력하고 플래그를 상대 값으로 바꾼다.
+
+```c
+static void wait_for_turn(shared_state_t *s, int my_turn) {
+    pthread_mutex_lock(&s->lock);
+    while (s->turn != my_turn) {
+        pthread_cond_wait(&s->cond, &s->lock);
+    }
+    pthread_mutex_unlock(&s->lock);
+}
+
+static void hand_over_turn(shared_state_t *s, int next_turn) {
+    pthread_mutex_lock(&s->lock);
+    s->turn = next_turn;
+    pthread_cond_broadcast(&s->cond);
+    pthread_mutex_unlock(&s->lock);
+}
+```
+
+#### 4.4.2 교대 실행 순서
+
+부모와 자식은 다음 순서로 실행된다.
+
+1. 부모가 `turn = 0`을 확인하고 1초 대기한다.
+2. 1.00초에 `hello parent`를 출력하고 `turn = 1`로 바꾼다.
+3. 자식이 깨어나 1초 대기한 뒤 2.00초에 `hello child`를 출력한다.
+4. 자식이 `turn = 0`으로 바꾸고, 부모가 다시 깨어난다.
+5. 각 쓰레드가 지정된 횟수만큼 출력할 때까지 반복한다.
+
+대기 중에는 뮤텍스를 잠근 상태로 조건변수에 들어가므로, 플래그 검사와
+대기가 원자적으로 이루어진다. 1초 대기는 뮤텍스를 잠그지 않은 상태에서
+수행하여 상대 쓰레드가 불필요하게 차단되지 않도록 하였다.
+
+#### 4.4.3 실행 결과
+
+3회씩 실행한 결과는 그림 4와 같다. 타임스탬프가 1.00, 2.00, 3.00,
+4.00, 5.00, 6.00초로 증가하여 정확히 1초 간격으로 부모와 자식이
+번갈아 출력되었음을 확인할 수 있다.
 
 ![그림 4. 4번 부모/자식 쓰레드 실행 결과](screenshots/04_hello_threads.png)
 
 ### 4.5 5번 — TCP 에코 서버/클라이언트
 
-5번 프로그램은 TCP 소켓의 기본 함수를 연습하기 위한 에코 서버와
-클라이언트이다. 서버는 `socket()`, `bind()`, `listen()`, `accept()` 순서로
-접속을 받고, 클라이언트가 보낸 데이터를 그대로 되돌려 준다. 클라이언트는
-`poll()`로 표준입력과 소켓을 동시에 감시하여, 키보드 입력을 전송하는 동시에
-서버의 응답을 출력한다.
+#### 4.5.1 서버 구조
 
-그림 5는 서버와 클라이언트를 동시에 실행하여 `hello`와 `world`를
-송수신한 결과이다. 서버는 수신 바이트 수와 클라이언트 접속 주소를 출력하고,
-클라이언트는 에코된 데이터를 출력한 뒤 정상 종료한다.
+서버는 `socket()`으로 IPv4 TCP 소켓을 만들고, `SO_REUSEADDR`을 설정한 뒤
+`bind()`, `listen()`, `accept()` 순서로 접속을 받는다. 한 번에 한
+클라이언트를 처리하는 단순한 구조이지만, 소켓 API의 기본 흐름을 익히는
+것이 목적이므로 에코 동작을 명확하게 보여 준다.
+
+```c
+int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+int reuse = 1;
+setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+
+bind(listen_fd, (struct sockaddr *)&address, sizeof(address));
+listen(listen_fd, BACKLOG);
+
+int client_fd = accept(listen_fd, (struct sockaddr *)&peer, &peer_length);
+```
+
+`send()`는 요청한 바이트를 모두 보내지 못할 수 있으므로, 부분 전송을
+처리하는 `send_all()`을 별도로 두었다.
+
+```c
+static int send_all(int fd, const char *data, size_t length) {
+    size_t sent = 0;
+    while (sent < length) {
+        ssize_t n = send(fd, data + sent, length - sent, MSG_NOSIGNAL);
+        if (n == -1) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+```
+
+#### 4.5.2 클라이언트의 poll 기반 입출력
+
+클라이언트는 표준입력과 서버 소켓을 동시에 감시해야 하므로 `poll()`을
+사용한다. 표준입력이 EOF이면 `shutdown(SHUT_WR)`로 서버에 쓰기 종료를
+알리고, 서버가 남은 에코를 보낼 수 있도록 소켓은 계속 읽는다.
+
+```c
+if (fds[stdin_index].revents & (POLLIN | POLLHUP | POLLERR)) {
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+        stdin_open = 0;
+        shutdown(server_fd, SHUT_WR);
+    } else if (send_all(server_fd, line, strlen(line)) == -1) {
+        break;
+    }
+}
+
+if (fds[socket_index].revents & (POLLIN | POLLHUP | POLLERR)) {
+    ssize_t n = recv(server_fd, buffer, sizeof(buffer), 0);
+    if (n == 0) {
+        socket_open = 0;
+        stdin_open = 0;
+    } else if (n > 0) {
+        fwrite(buffer, 1, (size_t)n, stdout);
+    }
+}
+```
+
+`POLLHUP`을 함께 검사하는 이유는 stdio가 파이프의 내용을 미리 버퍼에
+읽어 간 뒤 커널 파이프에 EOF만 남는 경우를 처리하기 위해서이다. 서버는
+`SIGPIPE`를 무시하고, `accept()`가 시그널로 중단되면 종료 플래그를
+확인하도록 `sigaction()`에 `SA_RESTART`를 사용하지 않았다.
+
+#### 4.5.3 실행 결과
+
+서버와 클라이언트를 동시에 실행한 결과는 그림 5와 같다. 클라이언트가
+`hello`와 `world`를 보내자 서버가 12바이트를 수신하여 그대로 에코했고,
+클라이언트는 에코된 데이터를 출력한 뒤 정상 종료하였다.
 
 ![그림 5. 5번 TCP 에코 서버/클라이언트 실행 결과](screenshots/05_socket_basic.png)
 
 ### 4.6 6번 — epoll 다중 클라이언트 채팅
 
-6번 프로그램은 논블로킹 소켓과 `epoll`을 사용하는 다중 클라이언트 채팅
-서버와 클라이언트이다. 서버는 최대 64명을 동시에 처리하며, 클라이언트마다
-입력 버퍼와 출력 버퍼를 유지한다. 한 줄이 여러 패킷으로 나뉘어 도착해도
-개행 문자를 기준으로 조립하고, 출력이 밀린 클라이언트는 `EPOLLOUT`으로
-처리한다.
+#### 4.6.1 클라이언트 상태 구조체
 
-클라이언트는 접속 직후 닉네임을 등록하며, 중복 닉네임은 거부된다. 채팅
-중에는 `/list`, `/nick`, `/me`, `/help`, `/quit` 명령을 사용할 수 있다.
+채팅 서버는 클라이언트마다 독립적인 입력·출력 버퍼와 닉네임, 등록 상태를
+유지한다. 한 줄이 여러 패킷으로 나뉘어 도착할 수 있으므로 입력 버퍼에
+데이터를 누적하고 개행 단위로 처리한다.
 
-그림 6-1과 그림 6-2는 서버와 alice, bob, carol 세 클라이언트를 동시에
-실행한 화면이다. 입장·퇴장 알림, 접속자 목록, 동작 표현, 닉네임 변경이 모든
-클라이언트에 브로드캐스트되는 것을 확인할 수 있다.
+```c
+typedef struct client {
+    int fd;
+    char host[NI_MAXHOST];
+    char service[NI_MAXSERV];
+    char nick[NICK_MAX + 1];
+    int registered;
+
+    char input[INPUT_SIZE];
+    size_t input_len;
+
+    char output[OUTPUT_SIZE];
+    size_t output_start;
+    size_t output_end;
+
+    int closing;
+} client_t;
+```
+
+#### 4.6.2 epoll 등록과 이벤트 루프
+
+서버는 `socket()`을 논블로킹으로 만들고, `accept4()`에
+`SOCK_NONBLOCK`을 전달하여 클라이언트 소켓도 논블로킹으로 생성한다.
+클라이언트 구조체의 포인터를 `event.data.ptr`에 저장하면, 이벤트가
+발생했을 때 파일 디스크립터로 다시 검색할 필요가 없다.
+
+```c
+int fd = accept4(listen_fd, (struct sockaddr *)&peer, &peer_length,
+                 SOCK_NONBLOCK);
+
+struct epoll_event event;
+memset(&event, 0, sizeof(event));
+event.events = EPOLLIN | EPOLLRDHUP;
+event.data.ptr = client;
+epoll_ctl(epoll_fd, EPOLL_CTL_ADD, fd, &event);
+```
+
+메인 루프는 `epoll_wait()`로 준비된 이벤트만 처리한다. `EPOLLIN`이면
+데이터를 읽고, `EPOLLOUT`이면 밀린 출력을 플러시하며,
+`EPOLLERR`/`EPOLLHUP`/`EPOLLRDHUP`이면 연결을 정리한다.
+
+```c
+int ready = epoll_wait(epoll_fd, events, MAX_EVENTS, -1);
+for (int i = 0; i < ready; i++) {
+    client_t *client = events[i].data.ptr;
+    if (events[i].events & EPOLLIN) handle_read(client);
+    if (client->fd >= 0 && (events[i].events & EPOLLOUT)) handle_write(client);
+    if (client->fd >= 0 &&
+        (events[i].events & (EPOLLERR | EPOLLHUP | EPOLLRDHUP))) {
+        client_drop(client, 1);
+    }
+}
+```
+
+#### 4.6.3 입력 조립과 출력 큐
+
+`handle_read()`는 `recv()`로 읽은 데이터를 입력 버퍼에 추가하고, 완성된
+줄을 하나씩 `handle_line()`에 넘긴다. 처리하지 못한 나머지는 버퍼 앞으로
+이동시켜 다음 수신 때 이어 붙인다.
+
+```c
+for (size_t i = 0; i < client->input_len; i++) {
+    if (client->input[i] != '\n') continue;
+
+    size_t length = i - start;
+    if (length > 0 && client->input[start + length - 1] == '\r') length--;
+
+    char line[INPUT_SIZE + 1];
+    memcpy(line, client->input + start, length);
+    line[length] = '\0';
+    handle_line(client, line);
+    start = i + 1;
+}
+
+size_t remaining = client->input_len - start;
+memmove(client->input, client->input + start, remaining);
+client->input_len = remaining;
+```
+
+출력은 클라이언트별 큐에 넣고 `send()`로 플러시한다. 소켓이 논블로킹이므로
+`EAGAIN`이 발생하면 남은 데이터를 유지하고 `EPOLLOUT`을 활성화한다.
+큐가 가득 찬 느린 클라이언트는 연결을 종료하여 서버 전체가 막히지 않게
+하였다.
+
+```c
+if (client->output_end + length > sizeof(client->output)) return -1;
+
+memcpy(client->output + client->output_end, data, length);
+client->output_end += length;
+
+while (client->output_start < client->output_end) {
+    ssize_t n = send(client->fd,
+                     client->output + client->output_start,
+                     client->output_end - client->output_start,
+                     MSG_NOSIGNAL);
+    if (n > 0) { client->output_start += (size_t)n; continue; }
+    if (n == -1 && errno == EAGAIN) break;
+    if (n == -1 && errno == EINTR) continue;
+    return -1;
+}
+```
+
+#### 4.6.4 닉네임, 명령어, 연결 생명주기
+
+클라이언트는 접속 후 첫 줄로 닉네임을 등록한다. 닉네임은 1~24자이며
+공백·제어문자·`/`로 시작하는 이름을 거부하고, 대소문자를 구분하지 않고
+중복을 검사한다. 등록 후에는 다음 명령을 처리한다.
+
+- `/list`: 현재 접속자 목록
+- `/nick 새이름`: 닉네임 변경
+- `/me 내용`: 동작 표현
+- `/help`: 명령어 도움말
+- `/quit`: 정상 종료
+
+연결 종료는 `client_drop()`으로 일원화하였다. epoll에서 제거하고 파일
+디스크립터를 닫은 뒤, 등록된 사용자라면 퇴장 메시지를 브로드캐스트한다.
+종료된 구조체는 즉시 해제하지 않고 다음 이벤트 루프 시작 시
+`reap_clients()`에서 회수하여, 같은 배치의 이벤트가 해제된 포인터를
+참조하는 것을 방지하였다.
+
+```c
+static void client_drop(client_t *client, int announce) {
+    if (client == NULL || client->fd < 0) return;
+
+    if (announce && client->registered) {
+        char message[256];
+        snprintf(message, sizeof(message),
+                 "*** %s 님이 퇴장했습니다. (접속자 %d명) ***\n",
+                 client->nick, client_count - 1);
+        broadcast_except(client->fd, message);
+    }
+
+    epoll_ctl(epoll_fd, EPOLL_CTL_DEL, client->fd, NULL);
+    close(client->fd);
+    client->fd = -1;
+    client->registered = 0;
+    client_count--;
+}
+```
+
+#### 4.6.5 실행 결과
+
+서버와 alice, bob, carol 세 클라이언트를 동시에 실행한 결과는 그림 6-1,
+6-2와 같다. 서버 로그에는 접속자 수가 1명에서 3명으로 증가하는 과정,
+닉네임 변경, 퇴장이 순서대로 기록되었다. 각 클라이언트는 입장 알림,
+채팅 메시지, `/list`, `/me`, `/nick` 결과를 브로드캐스트로 수신하였다.
 
 ![그림 6-1. 6번 epoll 채팅 — 서버와 alice](screenshots/06_chat_server_alice.png)
 
@@ -395,26 +860,173 @@ while (state->turn != my_turn) {
 
 ### 4.7 7번 — HTTP GET/POST 및 CGI 웹 서버
 
-7번 프로그램은 TCP 소켓으로 HTTP 요청을 파싱하는 웹 서버이다.
-서버 시작 시 미리 생성한 워커 프로세스 풀(기본 4개)이 접속을 나누어
-처리하므로 요청마다 프로세스를 새로 만들지 않는다. GET/HEAD는 정적 파일을,
-POST는 CGI 프로그램을 통해 처리한다.
+#### 4.7.1 워커 프로세스 풀 구조
 
-주요 구현 내용은 다음과 같다.
+HTTP 서버는 요청마다 `fork()`하지 않는다. 서버 시작 시 지정한 수(기본
+4개)의 워커 프로세스를 미리 생성하고, 모든 워커가 같은 listen 소켓에
+`accept()`를 걸어 접속을 나누어 처리한다. 부모 프로세스는 접속을 직접
+처리하지 않고 워커를 감시·재생성한다.
 
-- 요청 라인과 헤더 파싱, `Content-Length` 기반 본문 읽기
-- HTTP/1.1 keep-alive와 `Connection: close` 처리
-- 정적 파일의 단일 바이트 범위 요청(206 Partial Content, 416 응답)
-- 확장자별 MIME 타입, `Last-Modified`, `Accept-Ranges` 헤더
-- `realpath()`로 문서 루트 밖 접근 차단
-- CGI 실행 시 `REQUEST_METHOD`, `QUERY_STRING`, `CONTENT_LENGTH`,
-  `CONTENT_TYPE` 등을 환경변수로 전달
-- CGI 표준출력의 `Status:`와 `Content-Type:` 헤더 반영
-- CGI 요청 본문 쓰기와 출력 읽기를 `poll()`로 동시에 처리
+```c
+for (int i = 0; i < worker_count; i++) {
+    workers[i] = spawn_worker(listen_fd, i);
+}
 
-그림 7은 `curl`로 GET, CGI GET, CGI POST, 오류 응답, Range 요청,
-keep-alive 연결을 시험한 터미널 화면이다. 그림 8은 같은 서버의 웹 페이지를
-브라우저로 연 화면이다.
+while (running) {
+    sleep(1);
+    for (int i = 0; i < worker_count; i++) {
+        int status = 0;
+        pid_t done = waitpid(workers[i], &status, WNOHANG);
+        if (done == workers[i]) {
+            workers[i] = running ? spawn_worker(listen_fd, i) : -1;
+        }
+    }
+}
+```
+
+각 워커는 `accept()` → `handle_connection()` → `close()`를 반복한다.
+워커가 비정상 종료하면 부모가 1초 이내에 재생성하므로, 일부 워커가
+죽더라도 서비스가 완전히 중단되지 않는다. 워커에는
+`prctl(PR_SET_PDEATHSIG, SIGTERM)`을 설정하여 부모가 종료되면 자동으로
+정리되도록 하였다.
+
+#### 4.7.2 요청 파싱과 keep-alive
+
+`read_request()`는 최대 64KB의 요청 버퍼에 헤더가 끝나는
+`\r\n\r\n`(또는 `\n\n`)이 나올 때까지 수신한다. 요청 라인은
+`method`, `target`, `version`으로 나누고, 헤더는 `Content-Length`,
+`Content-Type`, `Connection`, `Range`를 파싱한다.
+
+```c
+char *header_end = strstr(buffer, "\r\n\r\n");
+*header_end = '\0';
+char *body_start = header_end + 4;
+size_t body_have = used - (size_t)(body_start - buffer);
+
+sscanf(line, "%15s %4095s %15s",
+       request->method, request->target, request->version);
+```
+
+HTTP/1.1은 기본적으로 keep-alive이며, `Connection: close`가 있으면
+연결을 닫는다. HTTP/1.0은 기본적으로 close이며,
+`Connection: keep-alive`가 있을 때만 유지한다.
+
+```c
+int http11 = strcmp(request->version, "HTTP/1.1") == 0;
+int close_flag = strcasestr(request->connection, "close") != NULL;
+int keep_flag = strcasestr(request->connection, "keep-alive") != NULL;
+
+request->keep_alive = http11 ? !close_flag : (keep_flag && !close_flag);
+```
+
+`handle_connection()`은 keep-alive가 유지되는 동안 같은 소켓에서 요청을
+반복 처리한다. 요청 본문을 읽은 뒤 다음 요청이 함께 들어온 파이프라인
+요청은 구현 복잡도를 고려하여 연결을 닫도록 하였다.
+
+```c
+for (;;) {
+    request_t *request = calloc(1, sizeof(*request));
+    int rc = read_request(fd, request);
+
+    if (rc == -1) break;              /* 정상 종료/타임아웃 */
+    if (rc != 0) {                    /* 400, 411, 413 등 */
+        send_error(fd, rc, "요청 형식이 올바르지 않습니다.", 0, 0);
+        break;
+    }
+
+    int status = handle_request(fd, request, request->keep_alive);
+    int keep_alive = request->keep_alive;
+    free(request->body);
+    free(request);
+    if (!keep_alive) break;
+}
+```
+
+#### 4.7.3 정적 파일과 Range 요청
+
+정적 파일 경로는 문서 루트와 결합한 뒤 `realpath()`로 정규화하고, 결과가
+문서 루트의 접두사와 일치하는지 검사한다. `../`나 문서 루트 밖을 가리키는
+심볼릭 링크는 403으로 거부된다.
+
+```c
+if (snprintf(wanted, sizeof(wanted), "%s%s", docroot, path) >=
+    (int)sizeof(wanted) ||
+    realpath(wanted, resolved) == NULL) {
+    send_error(fd, 404, "요청한 파일을 찾을 수 없습니다.", head_only, keep_alive);
+    return 404;
+}
+if (!is_inside_docroot(resolved)) {
+    send_error(fd, 403, "문서 루트 밖의 파일에는 접근할 수 없습니다.",
+               head_only, keep_alive);
+    return 403;
+}
+```
+
+Range 헤더는 `bytes=start-end`, `bytes=start-`, `bytes=-suffix`의 단일
+범위를 지원한다. 범위가 유효하면 206과 `Content-Range`를 반환하고,
+범위를 만족할 수 없으면 416과 `Content-Range: bytes */전체크기`를
+반환한다. 모든 정적 응답에는 `Accept-Ranges: bytes`를 포함한다.
+
+```c
+if (left[0] == '\0') {                 /* bytes=-suffix */
+    long long suffix = strtoll(right, &endptr, 10);
+    if (suffix > size) suffix = size;
+    *start = size - suffix;
+    *end = size - 1;
+} else {                               /* bytes=start-end, start- */
+    long long first = strtoll(left, &endptr, 10);
+    long long last = right[0] ? strtoll(right, &endptr, 10) : size - 1;
+    if (last >= size) last = size - 1;
+    *start = first;
+    *end = last;
+}
+```
+
+#### 4.7.4 CGI 실행과 poll 기반 동시 입출력
+
+CGI는 `fork()`로 자식 프로세스를 만들고, 두 개의 파이프로 표준입출력을
+연결한다. 자식은 `chdir(docroot)` 후 `REQUEST_METHOD`, `QUERY_STRING`,
+`CONTENT_LENGTH`, `CONTENT_TYPE`, `SCRIPT_NAME` 등을 환경변수로 설정하고
+`execl()`로 CGI 프로그램을 실행한다.
+
+```c
+dup2(input_pipe[0], STDIN_FILENO);
+dup2(output_pipe[1], STDOUT_FILENO);
+chdir(docroot);
+set_cgi_environment(request, script_name, script_path);
+execl(script_path, script_path, (char *)NULL);
+_exit(127);
+```
+
+부모는 요청 본문을 모두 파이프에 쓴 뒤 출력을 읽는 대신, `poll()`로
+쓰기 가능/읽기 가능 이벤트를 동시에 감시한다. 이 방식은 큰 POST 본문과
+많은 CGI 출력이 동시에 발생해도 파이프가 서로를 기다리는 교착을 막는다.
+
+```c
+while (input_open || output_open) {
+    struct pollfd fds[2];
+    int nfds = 0;
+
+    fds[nfds++] = (struct pollfd){output_pipe[0], POLLIN, 0};
+    if (input_open) {
+        fds[nfds++] = (struct pollfd){input_pipe[1], POLLOUT, 0};
+    }
+
+    poll(fds, (nfds_t)nfds, 10000);
+
+    /* 출력 파이프를 읽어 동적 버퍼에 누적 */
+    /* 입력 파이프에 본문을 조금씩 쓰고, 완료되면 입력을 닫음 */
+}
+```
+
+CGI 출력은 `Content-Type:`과 `Status:` 헤더를 파싱하여 서버 응답에
+반영한다. 서버는 CGI가 보낸 `Content-Length`/`Connection` 헤더를 제거하고
+자신이 계산한 값을 사용하여 헤더 중복을 방지한다.
+
+#### 4.7.5 실행 결과와 검증
+
+그림 7은 GET, CGI GET, CGI POST, 상태 코드, Range, keep-alive를 시험한
+터미널 화면이고, 그림 8은 같은 서버의 웹 페이지를 브라우저로 연 화면이다.
 
 ![그림 7. 7번 HTTP/CGI 터미널 실행 결과](screenshots/07_http_cgi.png)
 
@@ -438,42 +1050,201 @@ keep-alive 연결을 시험한 터미널 화면이다. 그림 8은 같은 서버
 | `GET /style.css` (`Range: bytes=999999-`) | 416 | 범위 초과 |
 | 같은 연결에서 GET 2회 | 200/200 | keep-alive 동작 |
 
+추가로 100KB POST 본문을 CGI로 전송하는 시험을 수행하여, `poll()` 기반
+동시 입출력에서 교착 없이 200 응답을 받는 것을 확인하였다. 워커 풀은
+서버 시작 로그에서 4개의 워커가 생성되는 것으로 확인할 수 있다.
+
 ### 4.8 8번 — GTK+ 3 위젯 실습
 
-8번 프로그램은 GTK+ 3의 기본 위젯과 시그널을 연습하는 GUI 프로그램이다.
-`GtkWindow`, `GtkBox`, `GtkEntry`, `GtkButton`, `GtkCheckButton`,
-`GtkComboBoxText`, `GtkProgressBar`, `GtkAboutDialog`를 사용하고,
-`clicked`, `activate`, `toggled`, `changed` 시그널을 각각 콜백에 연결하였다.
-CSS provider를 사용해 제목, 카드, 상태 표시줄의 스타일을 적용하였다.
+#### 4.8.1 위젯 트리와 레이아웃
 
-그림 9는 이름을 입력하고 인사 버튼을 눌렀을 때 인사말, 진행표시줄, 상태
-메시지가 갱신되는 화면이다.
+8번 프로그램은 세로 `GtkBox`를 중심으로 위젯을 배치한다. 입력과 버튼은
+카드 형태의 별도 `GtkBox`에 넣고, 진행표시줄과 상태 표시줄은 하단에
+배치하였다.
+
+```text
+GtkWindow
+└─ GtkBox (vertical)
+   ├─ GtkLabel "GTK+ 3 위젯 연습"
+   ├─ GtkLabel 설명
+   ├─ GtkBox (card)
+   │  ├─ GtkEntry
+   │  └─ GtkButton "인사하기", "정보"
+   ├─ GtkLabel greeting
+   ├─ GtkCheckButton
+   ├─ GtkComboBoxText
+   ├─ GtkProgressBar
+   └─ GtkLabel status
+```
+
+#### 4.8.2 시그널 연결과 상태 갱신
+
+GTK+의 이벤트는 시그널-콜백 방식으로 연결한다. 엔트리의 `activate`는
+Enter 입력을, 버튼의 `clicked`는 클릭을, 체크 버튼의 `toggled`는 상태
+변경을, 콤보 박스의 `changed`는 선택 변경을 전달한다.
+
+```c
+g_signal_connect(app.entry, "activate",
+                 G_CALLBACK(on_entry_activate), &app);
+g_signal_connect(app.greet_button, "clicked",
+                 G_CALLBACK(on_greet_clicked), &app);
+g_signal_connect(cheer_check, "toggled",
+                 G_CALLBACK(on_cheer_toggled), &app);
+g_signal_connect(combo, "changed",
+                 G_CALLBACK(on_topic_changed), &app);
+```
+
+인사 버튼 콜백은 엔트리의 문자열을 읽어 마크업 라벨을 갱신하고, 인사
+횟수를 증가시킨 뒤 진행표시줄의 비율과 상태 메시지를 함께 갱신한다.
+
+```c
+char *markup = g_markup_printf_escaped(
+    "<span size=\"large\"><b>%s</b> 님, 안녕하세요!</span>", name);
+gtk_label_set_markup(GTK_LABEL(app.greeting), markup);
+g_free(markup);
+
+app->greet_count++;
+double fraction = app->greet_count / 10.0;
+if (fraction > 1.0) fraction = 1.0;
+gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(app->progress), fraction);
+```
+
+#### 4.8.3 실행 결과
+
+이름을 입력하고 인사 버튼을 누르면 인사말, 진행표시줄, 상태 메시지가
+갱신된다. 그림 9는 1회 인사한 상태의 화면이다.
 
 ![그림 9. 8번 GTK+ 3 위젯 실습](screenshots/08_gtk_basic.png)
 
 ### 4.9 9번 — GTK+ 3 파일 편집기
 
-9번 프로그램은 `GtkTextView`와 `GtkTextBuffer`, `GtkFileChooserDialog`를
-사용하는 텍스트 파일 편집기이다. 파일 메뉴에서 새로 만들기, 열기, 저장,
-다른 이름으로 저장, 종료를 제공하고, 편집 메뉴에서 잘라내기, 복사,
-붙여넣기, 모두 선택, 찾기(Ctrl+F), 바꾸기(Ctrl+H)를 제공한다. 보기 메뉴에서는
-줄 바꿈 표시를 전환할 수 있다.
+#### 4.9.1 편집기 구조와 파일 입출력
 
-찾기 대화상자는 `gtk_text_iter_forward_search()`로 현재 커서 이후의 문자열을
-찾고, 끝에 도달하면 문서 처음부터 다시 검색한다. 바꾸기 대화상자는 현재
-선택 항목 바꾸기와 문서 전체 바꾸기를 모두 지원한다.
+편집기는 하나의 `GtkTextView`와 `GtkTextBuffer`를 사용하며, 현재 파일
+이름과 인코딩 상태를 `editor_t`에 유지한다.
 
-파일을 열 때 UTF-8 검증에 실패하면 CP949, EUC-KR, ISO-8859-1 순서로
-UTF-8 변환을 시도한다. 변환에 성공하면 상태 표시줄에 `CP949 → UTF-8`처럼
-변환 결과를 표시하고, 저장할 때는 UTF-8로 저장한다.
+```c
+typedef struct {
+    GtkWidget *window;
+    GtkWidget *view;
+    GtkTextBuffer *buffer;
+    GtkWidget *status;
+    GtkAccelGroup *accel_group;
+    gchar *filename;
+    char encoding[32];
+} editor_t;
+```
 
-상태 표시줄에는 현재 줄·열, 파일 이름, 인코딩을 표시하고, 버퍼의 수정
-여부를 제목 표시줄의 `*`로 나타낸다. 저장하지 않은 변경 사항이 있으면 종료,
-새로 만들기, 열기 전에 저장 여부를 확인한다.
+파일을 열 때 `g_file_get_contents()`로 바이트를 읽고 UTF-8인지
+검증한다. UTF-8이 아니면 CP949, EUC-KR, ISO-8859-1 순서로
+`g_convert()`를 시도하여 UTF-8로 변환한다.
+
+```c
+if (!g_utf8_validate(contents, (gssize)length, NULL)) {
+    const char *codesets[] = {"CP949", "EUC-KR", "ISO-8859-1"};
+    for (size_t i = 0; i < G_N_ELEMENTS(codesets); i++) {
+        gsize written = 0;
+        converted = g_convert(contents, (gssize)length, "UTF-8",
+                              codesets[i], NULL, &written, NULL);
+        if (converted != NULL) {
+            snprintf(app.encoding, sizeof(app.encoding),
+                     "%s → UTF-8", codesets[i]);
+            break;
+        }
+    }
+}
+```
+
+저장은 `g_file_set_contents()`로 UTF-8 텍스트를 기록한다. 저장 후에는
+버퍼의 modified 플래그를 해제하고 상태 표시줄과 제목을 갱신한다.
+
+```c
+GtkTextIter start, end;
+gtk_text_buffer_get_bounds(app.buffer, &start, &end);
+gchar *text = gtk_text_buffer_get_text(app.buffer, &start, &end, FALSE);
+gboolean ok = g_file_set_contents(path, text, -1, &error);
+g_free(text);
+if (ok) {
+    gtk_text_buffer_set_modified(app.buffer, FALSE);
+    snprintf(app.encoding, sizeof(app.encoding), "UTF-8");
+}
+```
+
+#### 4.9.2 찾기와 바꾸기
+
+찾기는 `gtk_text_iter_forward_search()`를 사용한다. 현재 커서 이후에서
+먼저 검색하고, 끝까지 찾지 못하면 문서 처음부터 다시 검색하여 순환
+검색을 구현하였다.
+
+```c
+gtk_text_buffer_get_iter_at_mark(app.buffer, &start,
+                                 gtk_text_buffer_get_insert(app.buffer));
+if (gtk_text_buffer_get_selection_bounds(app.buffer, &selection_start,
+                                         &selection_end)) {
+    start = selection_end;
+}
+
+gboolean found = gtk_text_iter_forward_search(
+    &start, needle, 0, &match_start, &match_end, NULL);
+if (!found) {
+    gtk_text_buffer_get_start_iter(app.buffer, &begin);
+    found = gtk_text_iter_forward_search(
+        &begin, needle, 0, &match_start, &match_end, NULL);
+}
+if (found) {
+    gtk_text_buffer_select_range(app.buffer, &match_start, &match_end);
+}
+```
+
+바꾸기는 현재 선택된 문자열이 찾을 문자열과 일치할 때만 삭제·삽입하고,
+전체 바꾸기는 버퍼 전체 텍스트를 순회하며 일치하는 모든 위치를
+치환한다. 치환 후에는 버퍼를 수정됨 상태로 표시하여 제목에 `*`가
+나타나도록 하였다.
+
+```c
+while ((found = strstr(cursor, needle)) != NULL) {
+    g_string_append_len(result, cursor, (gssize)(found - cursor));
+    g_string_append(result, replacement);
+    cursor = found + strlen(needle);
+    count++;
+}
+if (count > 0) {
+    gtk_text_buffer_set_text(app.buffer, result->str, -1);
+    gtk_text_buffer_set_modified(app.buffer, TRUE);
+}
+```
+
+#### 4.9.3 수정 확인과 메뉴 구성
+
+파일 메뉴에는 새로 만들기, 열기, 저장, 다른 이름으로 저장, 종료를 두고,
+편집 메뉴에는 잘라내기·복사·붙여넣기·모두 선택·찾기·바꾸기를 두었다.
+단축키는 `GtkAccelGroup`과 `gtk_widget_add_accelerator()`로 연결하였다.
+
+```c
+add_menu_item(file_menu, "저장", G_CALLBACK(on_save),
+              GDK_KEY_s, GDK_CONTROL_MASK);
+add_menu_item(edit_menu, "찾기", G_CALLBACK(on_find),
+              GDK_KEY_f, GDK_CONTROL_MASK);
+add_menu_item(edit_menu, "바꾸기", G_CALLBACK(on_replace),
+              GDK_KEY_h, GDK_CONTROL_MASK);
+```
+
+저장하지 않은 변경 사항이 있으면 `confirm_discard()`가 저장/저장 안 함/
+취소를 묻는다. 저장을 선택하면 파일 선택 대화상자를 거쳐 저장하고,
+취소를 선택하면 창을 닫지 않는다. `delete-event`와 종료 메뉴 모두 같은
+확인 절차를 사용한다.
+
+#### 4.9.4 실행 결과와 검증
 
 그림 10은 예제 C 파일을 열어 표시한 화면이다.
 
 ![그림 10. 9번 GTK+ 3 파일 편집기](screenshots/09_gtk_editor.png)
+
+Xvfb 환경에서 xdotool로 텍스트를 입력하고 `Ctrl+S`로 저장한 뒤, 파일을
+다시 읽어 내용이 실제로 변경되었는지 확인하였다. 또한 `Ctrl+F`로 찾기
+대화상자를 열어 `worker` 문자열을 검색하고 선택되는 것을 확인하였으며,
+CP949로 저장된 파일을 열어 상태 표시줄에 `CP949 → UTF-8`이 표시되는
+것도 확인하였다.
 
 ### 4.10 10번 — 팀 과제
 
