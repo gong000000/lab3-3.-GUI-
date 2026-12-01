@@ -61,5 +61,5 @@ clean:
 test: all
 	bash ../tests/run_all.sh
 
-screenshots: gtk
-	bash ../tests/gtk_screenshot.sh
+screenshots: all
+	bash ../tests/make_captures.sh

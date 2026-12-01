@@ -22,9 +22,9 @@ C 언어로 작성했습니다.
 | 4 | 부모/자식 쓰레드 | [`c/04_hello_threads.c`](c/04_hello_threads.c) | 이진 플래그 1개 + 뮤텍스 + 조건변수로 1초마다 번갈아 출력 |
 | 5 | 소켓 연습 | [`c/05_socket_basic.c`](c/05_socket_basic.c) | TCP 에코 서버/클라이언트 (`socket/bind/listen/accept/connect`) |
 | 6 | 다중 클라이언트 채팅 | [`c/06_chat_server.c`](c/06_chat_server.c), [`c/06_chat_client.c`](c/06_chat_client.c) | 논블로킹 소켓 + `epoll` 채팅 서버, 닉네임 등록/명령어 지원 |
-| 7 | HTTP 서버 + CGI | [`c/07_http_server.c`](c/07_http_server.c), [`cgi/echo.c`](cgi/echo.c) | GET/POST/HEAD, 정적 파일, CGI 실행, 경로 탈출 방지 |
+| 7 | HTTP 서버 + CGI | [`c/07_http_server.c`](c/07_http_server.c), [`cgi/echo.c`](cgi/echo.c) | 워커 풀, GET/POST/HEAD, keep-alive, Range, CGI |
 | 8 | GTK+ 함수 연습 | [`c/08_gtk_basic.c`](c/08_gtk_basic.c) | GTK+ 3 위젯과 시그널, CSS, 진행표시줄 |
-| 9 | GTK 파일 편집기 | [`c/09_gtk_editor.c`](c/09_gtk_editor.c) | 새로 만들기/열기/저장, 잘라내기/복사/붙여넣기, 줄 바꿈 |
+| 9 | GTK 파일 편집기 | [`c/09_gtk_editor.c`](c/09_gtk_editor.c) | 열기/저장, 찾기/바꾸기, CP949 변환 |
 
 ```
 .
@@ -77,7 +77,6 @@ make core       # 2~7번
 make cgi        # www/cgi-bin/echo.cgi
 make gtk        # 8, 9번
 make test       # 자동 테스트
-make report     # 보고서 PDF/DOCX 생성
 make clean
 ```
 
@@ -181,7 +180,7 @@ cd c
 ### 7번 — HTTP GET/POST/CGI 서버
 
 ```bash
-./bin/07_http_server 8080 www
+./bin/07_http_server 8080 www 4
 ```
 
 브라우저에서 <http://localhost:8080/> 을 열거나 `curl`로 테스트합니다.
@@ -202,16 +201,22 @@ curl -i -X POST \
 # 오류 확인
 curl -i http://localhost:8080/not-found          # 404
 curl -i -X POST -d "x=1" http://localhost:8080/  # 405
+
+# Range 요청
+curl -i -r 0-9 http://localhost:8080/style.css   # 206
 ```
 
 구현 내용:
 
-- 요청마다 `fork()`하여 자식 프로세스가 하나의 요청을 처리
+- 서버 시작 시 워커 프로세스 풀(기본 4개)을 생성해 접속을 분담
+- HTTP/1.1 keep-alive와 `Connection: close` 처리
+- 정적 파일의 Range 요청(206/416)과 `Accept-Ranges` 헤더
 - 요청 라인/헤더 파싱, `Content-Length` 기반 POST 본문 읽기
 - 문서 루트 기준 `realpath()` 검사로 `../` 경로 탈출 차단
 - 확장자별 MIME 타입, `HEAD` 요청 지원
 - CGI는 `fork()` + 파이프로 표준입출력을 연결하고,
   `REQUEST_METHOD`, `QUERY_STRING`, `CONTENT_LENGTH`, `CONTENT_TYPE` 등을 환경변수로 전달
+- CGI 요청 본문 쓰기와 출력 읽기를 `poll()`로 동시에 처리
 - CGI가 출력한 헤더를 파싱해 `Status:`와 `Content-Type:`을 반영
 
 ### 8번 — GTK+ 3 위젯 연습
@@ -233,9 +238,10 @@ curl -i -X POST -d "x=1" http://localhost:8080/  # 405
 ```
 
 - 파일 메뉴: 새로 만들기, 열기, 저장, 다른 이름으로 저장, 종료
-- 편집 메뉴: 잘라내기, 복사, 붙여넣기, 모두 선택
+- 편집 메뉴: 잘라내기, 복사, 붙여넣기, 모두 선택, 찾기(Ctrl+F), 바꾸기(Ctrl+H)
 - 보기 메뉴: 줄 바꿈 on/off
-- 상태 표시줄: 줄/열, 파일 이름, UTF-8
+- 상태 표시줄: 줄/열, 파일 이름, 인코딩
+- CP949, EUC-KR, ISO-8859-1 파일을 UTF-8로 변환하여 열기
 - 제목 표시줄의 `*`로 저장하지 않은 변경 사항 표시
 - 종료/새로 만들기/열기 전에 저장 여부 확인
 
@@ -340,6 +346,10 @@ world
 | `HEAD /` | 200 OK, 본문 없음 |
 | `GET /../Makefile` | 403 Forbidden |
 | `GET /cgi-bin/no-such.cgi` | 404 Not Found |
+| `GET /style.css` (`Range: bytes=0-9`) | 206 Partial Content |
+| `GET /style.css` (`Range: bytes=-5`) | 206 Partial Content |
+| `GET /style.css` (범위 초과) | 416 Range Not Satisfiable |
+| 같은 연결에서 GET 2회 | keep-alive 동작 |
 
 ---
 
@@ -354,13 +364,12 @@ world
 - **채팅 서버**: 논블로킹 소켓과 `epoll`을 사용해 한 쓰레드로 다중 클라이언트를
   처리합니다. 클라이언트별 출력 큐를 두어 느린 수신자 때문에 서버 전체가
   멈추지 않도록 했습니다.
-- **HTTP 서버**: 요청마다 프로세스를 분리해 동시 요청을 처리했습니다.
-  CGI는 파이프와 환경변수라는 CGI/1.1 규약을 따랐고, 정적 파일 serving 시
-  `realpath()`로 문서 루트 밖 접근을 차단했습니다.
+- **HTTP 서버**: 미리 생성한 워커 프로세스 풀로 동시 요청을 처리하고,
+  HTTP/1.1 keep-alive와 Range 요청을 지원합니다. CGI는 `poll()`로 요청
+  본문과 출력을 동시에 처리하며, 정적 파일 serving 시 `realpath()`로 문서
+  루트 밖 접근을 차단했습니다.
 - **GTK**: GTK+ 3 API만 사용했고, `-Werror` 환경에서 경고 없이 빌드됩니다.
-- **한계**: HTTP 서버는 HTTP/1.0 스타일로 연결을 닫고, TLS/keep-alive는
-  지원하지 않습니다. 채팅 서버는 인증 기능이 없고, 파일 전송은 팀 과제
-  범위라 구현하지 않았습니다.
+  편집기는 찾기/바꾸기와 CP949·EUC-KR → UTF-8 변환을 지원합니다.
 
 ---
 

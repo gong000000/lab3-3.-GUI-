@@ -544,7 +544,7 @@ def add_figure(doc, caption, image_path):
     if caption.startswith("그림 8.") or "07_http_web" in image_path:
         max_w, max_h = 15.8, 12.4
     elif caption.startswith("그림 10."):
-        max_w, max_h = 13.5, 12.0
+        max_w, max_h = 12.0, 11.0
     elif caption.startswith("그림 9."):
         max_w, max_h = 11.5, 12.0
     elif caption.startswith("그림 5.") or caption.startswith("그림 6."):

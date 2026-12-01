@@ -42,6 +42,13 @@ sleep 0.2
 xdotool key --clearmodifiers ctrl+End 2>/dev/null || true
 xdotool type --delay 30 'APPENDED_LINE' 2>/dev/null || true
 sleep 0.3
+xdotool key --clearmodifiers ctrl+f 2>/dev/null || true
+sleep 0.5
+xdotool type --delay 30 'APPENDED' 2>/dev/null || true
+xdotool key Return 2>/dev/null || true
+sleep 0.4
+xdotool key Escape 2>/dev/null || true
+sleep 0.3
 xdotool key --clearmodifiers ctrl+s 2>/dev/null || true
 sleep 1
 

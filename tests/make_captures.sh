@@ -234,7 +234,7 @@ sleep 1
 
 printf '\033[1;36m=== 7번: HTTP GET / CGI / POST ===\033[0m\n\n'
 printf '\033[1;32m$\033[0m curl -s -D - -o /dev/null http://localhost:8080/\n'
-curl -s -D - -o /dev/null http://127.0.0.1:8080/ | sed -n '1,5p'
+curl -s -D - -o /dev/null http://127.0.0.1:8080/ | sed -n '1,7p'
 printf '\n\033[1;32m$\033[0m curl -s "http://localhost:8080/cgi-bin/echo.cgi?name=류동엽&message=hello+world"\n'
 printf '  -> '
 curl -s "http://127.0.0.1:8080/cgi-bin/echo.cgi?name=%EB%A5%98%EB%8F%99%EC%97%BD&message=hello+world" |
@@ -244,15 +244,25 @@ printf '  -> '
 curl -s -X POST --data-urlencode 'name=류동엽' --data-urlencode 'message=POST 테스트' \
     http://127.0.0.1:8080/cgi-bin/echo.cgi |
     grep -o 'POST 테스트' | tr '\n' ' '
-printf '\n\n\033[1;36m=== 상태 코드 확인 ===\033[0m\n'
+printf '\n\n\033[1;36m=== 상태 코드 / Range / keep-alive ===\033[0m\n'
 printf 'GET  /                  -> %s\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)"
 printf 'GET  /style.css         -> %s\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/style.css)"
 printf 'GET  /not-found         -> %s\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/not-found)"
 printf 'POST /                  -> %s\n' "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'x=1' http://127.0.0.1:8080/)"
 printf 'GET  /../Makefile       -> %s\n' "$(curl -s --path-as-is -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/../Makefile)"
 printf 'GET  /cgi-bin/no-such   -> %s\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/cgi-bin/no-such.cgi)"
+printf 'GET  /style.css (0-9)   -> %s (%s bytes)\n' \
+    "$(curl -s -r 0-9 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/style.css)" \
+    "$(curl -s -r 0-9 http://127.0.0.1:8080/style.css | wc -c)"
+printf 'GET  /style.css (-5)    -> %s (%s bytes)\n' \
+    "$(curl -s -r -5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/style.css)" \
+    "$(curl -s -r -5 http://127.0.0.1:8080/style.css | wc -c)"
+printf 'GET  /style.css (99999-) -> %s\n' \
+    "$(curl -s -r 99999- -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/style.css)"
+printf 'Connection              -> %s\n' \
+    "$(curl -s -D - -o /dev/null http://127.0.0.1:8080/ | awk -F': ' 'tolower($1)=="connection"{print $2}' | tr -d '\r')"
 EOS
-start_term "lab3_07" "120x26+0+0" "$TMP/07.sh"
+start_term "lab3_07" "100x32+0+0" "$TMP/07.sh"
 sleep 4
 pkill -TERM -f "07_http_server 8080" 2>/dev/null || true
 sleep 0.5

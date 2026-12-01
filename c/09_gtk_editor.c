@@ -11,6 +11,9 @@
 #include <gtk/gtk.h>
 #include <string.h>
 
+#define RESPONSE_REPLACE 100
+#define RESPONSE_REPLACE_ALL 101
+
 typedef struct {
     GtkWidget *window;
     GtkWidget *view;
@@ -18,6 +21,7 @@ typedef struct {
     GtkWidget *status;
     GtkAccelGroup *accel_group;
     gchar *filename;
+    char encoding[32];
 } editor_t;
 
 static editor_t app;
@@ -52,7 +56,8 @@ static void update_status(void) {
     gchar *base = app.filename != NULL ? g_path_get_basename(app.filename)
                                        : g_strdup("(저장 안 됨)");
 
-    gchar *status = g_strdup_printf("줄 %d, 열 %d  |  %s  |  UTF-8", line, column, base);
+    gchar *status = g_strdup_printf("줄 %d, 열 %d  |  %s  |  %s", line, column, base,
+                                    app.encoding[0] != '\0' ? app.encoding : "UTF-8");
     gtk_label_set_text(GTK_LABEL(app.status), status);
     g_free(status);
     g_free(base);
@@ -84,6 +89,7 @@ static gboolean save_to_path(const char *path) {
     g_free(app.filename);
     app.filename = g_strdup(path);
     gtk_text_buffer_set_modified(app.buffer, FALSE);
+    snprintf(app.encoding, sizeof(app.encoding), "UTF-8");
     update_title();
     update_status();
     return TRUE;
@@ -164,9 +170,40 @@ static void load_file(const char *path) {
     }
 
     if (!g_utf8_validate(contents, (gssize)length, NULL)) {
-        show_error("UTF-8로 인코딩된 텍스트 파일만 열 수 있습니다.");
+        const char *codesets[] = {"CP949", "EUC-KR", "ISO-8859-1"};
+        const char *used_codeset = NULL;
+        gchar *converted = NULL;
+        gsize bytes_written = 0;
+
+        for (size_t i = 0; i < G_N_ELEMENTS(codesets); i++) {
+            GError *conversion_error = NULL;
+            gsize bytes_read = 0;
+            converted = g_convert(contents, (gssize)length, "UTF-8", codesets[i],
+                                  &bytes_read, &bytes_written, &conversion_error);
+            if (converted != NULL) {
+                used_codeset = codesets[i];
+                if (conversion_error != NULL) {
+                    g_error_free(conversion_error);
+                }
+                break;
+            }
+            if (conversion_error != NULL) {
+                g_error_free(conversion_error);
+            }
+        }
+
+        if (converted == NULL) {
+            show_error("텍스트 인코딩을 UTF-8로 변환할 수 없습니다.");
+            g_free(contents);
+            return;
+        }
+
         g_free(contents);
-        return;
+        contents = converted;
+        length = bytes_written;
+        snprintf(app.encoding, sizeof(app.encoding), "%s → UTF-8", used_codeset);
+    } else {
+        snprintf(app.encoding, sizeof(app.encoding), "UTF-8");
     }
 
     gtk_text_buffer_set_text(app.buffer, contents, (gint)length);
@@ -194,6 +231,7 @@ static void on_new(GtkWidget *widget, gpointer data) {
     gtk_text_buffer_set_modified(app.buffer, FALSE);
     g_free(app.filename);
     app.filename = NULL;
+    snprintf(app.encoding, sizeof(app.encoding), "UTF-8");
     update_title();
     update_status();
 }
@@ -307,6 +345,220 @@ static void on_select_all(GtkWidget *widget, gpointer data) {
     gtk_text_buffer_select_range(app.buffer, &start, &end);
 }
 
+static gboolean find_and_select(const char *needle) {
+    if (needle == NULL || *needle == '\0') {
+        return FALSE;
+    }
+
+    GtkTextIter start;
+    GtkTextIter match_start;
+    GtkTextIter match_end;
+
+    gtk_text_buffer_get_iter_at_mark(app.buffer, &start,
+                                     gtk_text_buffer_get_insert(app.buffer));
+
+    GtkTextIter selection_start;
+    GtkTextIter selection_end;
+    if (gtk_text_buffer_get_selection_bounds(app.buffer, &selection_start, &selection_end)) {
+        start = selection_end;
+    }
+
+    gboolean found = gtk_text_iter_forward_search(&start, needle, 0,
+                                                  &match_start, &match_end, NULL);
+    if (!found) {
+        GtkTextIter begin;
+        gtk_text_buffer_get_start_iter(app.buffer, &begin);
+        found = gtk_text_iter_forward_search(&begin, needle, 0,
+                                             &match_start, &match_end, NULL);
+    }
+    if (!found) {
+        return FALSE;
+    }
+
+    gtk_text_buffer_select_range(app.buffer, &match_start, &match_end);
+    GtkTextMark *mark = gtk_text_buffer_create_mark(app.buffer, NULL, &match_start, FALSE);
+    gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(app.view), mark);
+    gtk_text_buffer_delete_mark(app.buffer, mark);
+    return TRUE;
+}
+
+static gboolean replace_current(const char *needle, const char *replacement) {
+    GtkTextIter start;
+    GtkTextIter end;
+
+    if (!gtk_text_buffer_get_selection_bounds(app.buffer, &start, &end)) {
+        if (!find_and_select(needle)) {
+            return FALSE;
+        }
+        gtk_text_buffer_get_selection_bounds(app.buffer, &start, &end);
+    }
+
+    gchar *selected = gtk_text_buffer_get_text(app.buffer, &start, &end, FALSE);
+    gboolean matches = (strcmp(selected, needle) == 0);
+    g_free(selected);
+
+    if (matches) {
+        gtk_text_buffer_begin_user_action(app.buffer);
+        gtk_text_buffer_delete(app.buffer, &start, &end);
+        gtk_text_buffer_insert(app.buffer, &start, replacement, -1);
+        gtk_text_buffer_end_user_action(app.buffer);
+    }
+
+    find_and_select(needle);
+    return matches;
+}
+
+static int replace_all_text(const char *needle, const char *replacement) {
+    if (needle == NULL || *needle == '\0') {
+        return 0;
+    }
+
+    GtkTextIter start;
+    GtkTextIter end;
+    gtk_text_buffer_get_bounds(app.buffer, &start, &end);
+    gchar *text = gtk_text_buffer_get_text(app.buffer, &start, &end, FALSE);
+
+    GString *result = g_string_new(NULL);
+    const char *cursor = text;
+    size_t needle_length = strlen(needle);
+    int count = 0;
+
+    for (;;) {
+        const char *found = strstr(cursor, needle);
+        if (found == NULL) {
+            break;
+        }
+        g_string_append_len(result, cursor, (gssize)(found - cursor));
+        g_string_append(result, replacement);
+        cursor = found + needle_length;
+        count++;
+    }
+    g_string_append(result, cursor);
+
+    if (count > 0) {
+        gtk_text_buffer_set_text(app.buffer, result->str, -1);
+        gtk_text_buffer_set_modified(app.buffer, TRUE);
+    }
+
+    g_string_free(result, TRUE);
+    g_free(text);
+    return count;
+}
+
+static void on_find(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    (void)data;
+
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(
+        "찾기", GTK_WINDOW(app.window), GTK_DIALOG_MODAL,
+        "닫기", GTK_RESPONSE_CLOSE, "찾기", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+
+    GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+    gtk_container_add(GTK_CONTAINER(content), box);
+
+    GtkWidget *label = gtk_label_new("찾을 문자열:");
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 0);
+
+    GtkWidget *entry = gtk_entry_new();
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), entry, FALSE, FALSE, 0);
+
+    gtk_widget_show_all(dialog);
+    gtk_widget_grab_focus(entry);
+
+    for (;;) {
+        gint response = gtk_dialog_run(GTK_DIALOG(dialog));
+        if (response == GTK_RESPONSE_CLOSE || response == GTK_RESPONSE_DELETE_EVENT) {
+            break;
+        }
+        if (response == GTK_RESPONSE_ACCEPT) {
+            const char *needle = gtk_entry_get_text(GTK_ENTRY(entry));
+            if (find_and_select(needle)) {
+                update_status();
+            } else {
+                gtk_label_set_text(GTK_LABEL(app.status), "찾을 문자열이 없습니다.");
+            }
+        }
+    }
+
+    gtk_widget_destroy(dialog);
+    gtk_widget_grab_focus(app.view);
+}
+
+static void on_replace(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    (void)data;
+
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(
+        "바꾸기", GTK_WINDOW(app.window), GTK_DIALOG_MODAL,
+        "닫기", GTK_RESPONSE_CLOSE,
+        "모두 바꾸기", RESPONSE_REPLACE_ALL,
+        "바꾸기", RESPONSE_REPLACE,
+        "찾기", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+
+    GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 10);
+    gtk_container_add(GTK_CONTAINER(content), grid);
+
+    GtkWidget *find_label = gtk_label_new("찾을 문자열:");
+    GtkWidget *replace_label = gtk_label_new("바꿀 문자열:");
+    gtk_label_set_xalign(GTK_LABEL(find_label), 0.0f);
+    gtk_label_set_xalign(GTK_LABEL(replace_label), 0.0f);
+
+    GtkWidget *find_entry = gtk_entry_new();
+    GtkWidget *replace_entry = gtk_entry_new();
+    gtk_entry_set_activates_default(GTK_ENTRY(find_entry), TRUE);
+    gtk_entry_set_activates_default(GTK_ENTRY(replace_entry), TRUE);
+
+    gtk_grid_attach(GTK_GRID(grid), find_label, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), find_entry, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), replace_label, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), replace_entry, 1, 1, 1, 1);
+
+    gtk_widget_show_all(dialog);
+    gtk_widget_grab_focus(find_entry);
+
+    for (;;) {
+        gint response = gtk_dialog_run(GTK_DIALOG(dialog));
+        if (response == GTK_RESPONSE_CLOSE || response == GTK_RESPONSE_DELETE_EVENT) {
+            break;
+        }
+
+        const char *needle = gtk_entry_get_text(GTK_ENTRY(find_entry));
+        const char *replacement = gtk_entry_get_text(GTK_ENTRY(replace_entry));
+
+        if (response == GTK_RESPONSE_ACCEPT) {
+            if (find_and_select(needle)) {
+                update_status();
+            } else {
+                gtk_label_set_text(GTK_LABEL(app.status), "찾을 문자열이 없습니다.");
+            }
+        } else if (response == RESPONSE_REPLACE) {
+            if (replace_current(needle, replacement)) {
+                update_status();
+            } else {
+                gtk_label_set_text(GTK_LABEL(app.status), "바꿀 문자열을 찾지 못했습니다.");
+            }
+        } else if (response == RESPONSE_REPLACE_ALL) {
+            int count = replace_all_text(needle, replacement);
+            gchar *message = g_strdup_printf("모두 %d곳을 바꾸었습니다.", count);
+            gtk_label_set_text(GTK_LABEL(app.status), message);
+            g_free(message);
+        }
+    }
+
+    gtk_widget_destroy(dialog);
+    gtk_widget_grab_focus(app.view);
+}
+
 static void on_wrap_toggled(GtkCheckMenuItem *item, gpointer data) {
     (void)data;
     gboolean active = gtk_check_menu_item_get_active(item);
@@ -385,6 +637,7 @@ int main(int argc, char *argv[]) {
     load_css();
 
     memset(&app, 0, sizeof(app));
+    snprintf(app.encoding, sizeof(app.encoding), "UTF-8");
 
     app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(app.window), 900, 640);
@@ -416,6 +669,9 @@ int main(int argc, char *argv[]) {
     add_menu_item(edit_menu, "붙여넣기", G_CALLBACK(on_paste), GDK_KEY_v, GDK_CONTROL_MASK);
     add_menu_item(edit_menu, "모두 선택", G_CALLBACK(on_select_all), GDK_KEY_a,
                   GDK_CONTROL_MASK);
+    gtk_menu_shell_append(GTK_MENU_SHELL(edit_menu), gtk_separator_menu_item_new());
+    add_menu_item(edit_menu, "찾기", G_CALLBACK(on_find), GDK_KEY_f, GDK_CONTROL_MASK);
+    add_menu_item(edit_menu, "바꾸기", G_CALLBACK(on_replace), GDK_KEY_h, GDK_CONTROL_MASK);
 
     GtkWidget *view_menu = make_menu(menu_bar, "보기");
     GtkWidget *wrap_item = gtk_check_menu_item_new_with_label("줄 바꿈");

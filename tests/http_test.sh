@@ -50,6 +50,21 @@ STATUS_TRAVERSAL=$(curl -s --path-as-is -o "$WORK/traversal.html" -w '%{http_cod
     "$BASE/../Makefile")
 STATUS_CGI_404=$(curl -s -o "$WORK/cgi404.html" -w '%{http_code}' \
     "$BASE/cgi-bin/no-such.cgi")
+STATUS_RANGE=$(curl -s -r 0-9 -D "$WORK/range_header.txt" -o "$WORK/range.bin" \
+    -w '%{http_code}' "$BASE/style.css")
+RANGE_BYTES=$(wc -c <"$WORK/range.bin")
+STATUS_SUFFIX=$(curl -s -r -5 -o "$WORK/suffix.bin" -w '%{http_code}' "$BASE/style.css")
+SUFFIX_BYTES=$(wc -c <"$WORK/suffix.bin")
+STATUS_BAD_RANGE=$(curl -s -r 999999- -o "$WORK/bad_range.html" -w '%{http_code}' \
+    "$BASE/style.css")
+
+# 100KB 본문을 CGI로 보내 파이프 교착이 없는지 확인한다.
+dd if=/dev/zero bs=1024 count=100 2>/dev/null | tr '\0' 'A' >"$WORK/big.txt"
+STATUS_BIG_POST=$(curl -s -o "$WORK/big_out.html" -w '%{http_code}' \
+    -X POST --data-binary @"$WORK/big.txt" "$BASE/cgi-bin/echo.cgi")
+
+python3 ../tests/http_keepalive_test.py "$PORT"
+KEEPALIVE_RC=$?
 
 kill -TERM "$SERVER_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true
@@ -65,6 +80,11 @@ echo "POST / (정적 경로)        -> $STATUS_METHOD"
 echo "HEAD /                    -> $STATUS_HEAD"
 echo "GET /../Makefile          -> $STATUS_TRAVERSAL"
 echo "GET /cgi-bin/no-such.cgi  -> $STATUS_CGI_404"
+echo "GET /style.css (0-9)      -> $STATUS_RANGE ($RANGE_BYTES bytes)"
+echo "GET /style.css (-5)       -> $STATUS_SUFFIX ($SUFFIX_BYTES bytes)"
+echo "GET /style.css (잘못된 범위) -> $STATUS_BAD_RANGE"
+echo "POST 100KB CGI 본문       -> $STATUS_BIG_POST"
+echo "keep-alive 테스트          -> $KEEPALIVE_RC"
 echo "--- server log ---"
 cat "$WORK/server.log"
 echo "------------------"
@@ -84,4 +104,13 @@ echo "------------------"
     [ "$STATUS_HEAD" = "200" ] &&
     grep -qi '^Content-Length:' "$WORK/head.txt" &&
     [ "$STATUS_TRAVERSAL" = "403" ] &&
-    [ "$STATUS_CGI_404" = "404" ]
+    [ "$STATUS_CGI_404" = "404" ] &&
+    [ "$STATUS_RANGE" = "206" ] &&
+    [ "$RANGE_BYTES" = "10" ] &&
+    grep -qi '^Content-Range: bytes 0-9/' "$WORK/range_header.txt" &&
+    [ "$STATUS_SUFFIX" = "206" ] &&
+    [ "$SUFFIX_BYTES" = "5" ] &&
+    [ "$STATUS_BAD_RANGE" = "416" ] &&
+    [ "$STATUS_BIG_POST" = "200" ] &&
+    grep -q 'AAAA' "$WORK/big_out.html" &&
+    [ "$KEEPALIVE_RC" = "0" ]
