@@ -6,3 +6,7 @@ c/www/cgi-bin/*.cgi
 
 # 실습 자료(교재 PDF)는 저장소에 올리지 않는다.
 *.pdf
+!docs/REPORT.pdf
+
+# make_pdf.py가 만드는 중간 HTML
+docs/REPORT.html

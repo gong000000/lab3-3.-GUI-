@@ -6,6 +6,8 @@
 쓰레드 동기화, 제한 버퍼, 소켓, epoll 채팅, HTTP/CGI 서버, GTK+ 3 GUI를
 C 언어로 작성했습니다.
 
+실습 보고서: [REPORT.md](docs/REPORT.md) · [REPORT.pdf](docs/REPORT.pdf)
+
 > 10번(GUI 메신저)은 **팀 과제**이므로 이 저장소에는 포함하지 않았습니다.
 
 ---
@@ -45,6 +47,8 @@ C 언어로 작성했습니다.
 ├── cgi/echo.c               # CGI 예제 소스
 ├── docs/
 │   ├── REPORT.md            # 실습 보고서
+│   ├── REPORT.pdf           # 보고서 PDF
+│   ├── make_pdf.py          # Markdown → HTML → PDF 변환 스크립트
 │   └── screenshots/
 └── tests/                   # 자동 테스트 스크립트
 ```
@@ -76,6 +80,16 @@ make clean
 
 실행 파일은 `c/bin/`에, CGI는 `c/www/cgi-bin/echo.cgi`에 생성됩니다.
 `make`는 `-Wall -Wextra -Werror`로 빌드합니다.
+
+### 보고서 PDF
+
+`docs/REPORT.pdf`는 `docs/REPORT.md`에서 생성한 보고서입니다.
+다시 만들려면 다음을 실행합니다.
+
+```bash
+pip install markdown
+python docs/make_pdf.py
+```
 
 ---
 
