@@ -8,5 +8,8 @@ c/www/cgi-bin/*.cgi
 *.pdf
 !docs/REPORT.pdf
 
-# make_pdf.py가 만드는 중간 HTML
+# 보고서 변환 중간 HTML
 docs/REPORT.html
+
+# 웹 페이지 캡처용 Edge 프로필
+.edge-profile/

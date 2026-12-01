@@ -12,3 +12,4 @@ Makefile text eol=lf
 
 *.png binary
 *.pdf binary
+*.docx binary

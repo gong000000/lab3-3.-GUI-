@@ -9,9 +9,35 @@ mkdir -p "$ROOT/docs/screenshots"
 DEMO_FILE=/tmp/lab3_editor_demo.c
 cat >"$DEMO_FILE" <<'EOF'
 #include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+
+#define THREADS 4
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static long total = 0;
+
+void *worker(void *arg) {
+    long id = (long)arg;
+    long sum = 0;
+    for (long i = id * 1000; i < (id + 1) * 1000; i++) {
+        sum += i;
+    }
+    pthread_mutex_lock(&lock);
+    total += sum;
+    pthread_mutex_unlock(&lock);
+    return NULL;
+}
 
 int main(void) {
-    printf("Hello, Lab 3!\n");
+    pthread_t threads[THREADS];
+    for (long i = 0; i < THREADS; i++) {
+        pthread_create(&threads[i], NULL, worker, (void *)i);
+    }
+    for (int i = 0; i < THREADS; i++) {
+        pthread_join(threads[i], NULL);
+    }
+    printf("total = %ld\n", total);
     return 0;
 }
 EOF

@@ -267,7 +267,7 @@ static void handle_registration(client_t *client, const char *nick) {
 
     client_queuef(client, "[서버] '%s' 님, 환영합니다! (접속자 %d명)\n", client->nick,
                   client_count);
-    send_help(client);
+    client_queuef(client, "[서버] 명령어는 /help 로 확인할 수 있습니다.\n");
 
     char message[256];
     snprintf(message, sizeof(message), "*** %s 님이 입장했습니다. (접속자 %d명) ***\n",

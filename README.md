@@ -2,11 +2,11 @@
 
 **류동엽** · 20223154 · 컴퓨터소프트웨어공학과
 
-리눅스 시스템 프로그래밍 실습 3의 개인 과제(2~9번)를 구현한 저장소입니다.
+리눅스 시스템 프로그래밍 실습 3의 개인 과제(1~9번)를 구현한 저장소입니다.
 쓰레드 동기화, 제한 버퍼, 소켓, epoll 채팅, HTTP/CGI 서버, GTK+ 3 GUI를
 C 언어로 작성했습니다.
 
-실습 보고서: [REPORT.md](docs/REPORT.md) · [REPORT.pdf](docs/REPORT.pdf)
+실습 보고서: [PDF](docs/REPORT.pdf) · [DOCX](docs/REPORT.docx) · [Markdown](docs/REPORT.md)
 
 > 10번(GUI 메신저)은 **팀 과제**이므로 이 저장소에는 포함하지 않았습니다.
 
@@ -16,6 +16,7 @@ C 언어로 작성했습니다.
 
 | 번호 | 주제 | 파일 | 설명 |
 |---|---|---|---|
+| 1 | GitHub 저장소 구성 | 저장소 전체 | 소스·문서·테스트·실행 화면 업로드 |
 | 2 | 쓰레드 함수 연습 | [`c/02_thread_basic.c`](c/02_thread_basic.c) | `pthread_create/join`, 뮤텍스, `pthread_once`로 1~N 합 계산 |
 | 3 | 생산자-소비자 | [`c/03_bounded_buffer.c`](c/03_bounded_buffer.c) | 뮤텍스 + 조건변수 2개로 제한 버퍼 구현 (생산자/소비자 각 2명 이상) |
 | 4 | 부모/자식 쓰레드 | [`c/04_hello_threads.c`](c/04_hello_threads.c) | 이진 플래그 1개 + 뮤텍스 + 조건변수로 1초마다 번갈아 출력 |
@@ -46,11 +47,12 @@ C 언어로 작성했습니다.
 │       └── cgi-bin/echo.cgi # make cgi 로 생성
 ├── cgi/echo.c               # CGI 예제 소스
 ├── docs/
-│   ├── REPORT.md            # 실습 보고서
+│   ├── REPORT.md            # 실습 보고서 원고
+│   ├── REPORT.docx          # 보고서 DOCX
 │   ├── REPORT.pdf           # 보고서 PDF
-│   ├── make_pdf.py          # Markdown → HTML → PDF 변환 스크립트
-│   └── screenshots/
-└── tests/                   # 자동 테스트 스크립트
+│   ├── make_report.py       # Markdown → DOCX → PDF 생성
+│   └── screenshots/         # 1~9번 실행 화면 및 테스트 결과
+└── tests/                   # 자동 테스트·캡처 스크립트
 ```
 
 ---
@@ -75,20 +77,29 @@ make core       # 2~7번
 make cgi        # www/cgi-bin/echo.cgi
 make gtk        # 8, 9번
 make test       # 자동 테스트
+make report     # 보고서 PDF/DOCX 생성
 make clean
 ```
 
 실행 파일은 `c/bin/`에, CGI는 `c/www/cgi-bin/echo.cgi`에 생성됩니다.
 `make`는 `-Wall -Wextra -Werror`로 빌드합니다.
 
-### 보고서 PDF
+### 보고서 PDF / DOCX
 
-`docs/REPORT.pdf`는 `docs/REPORT.md`에서 생성한 보고서입니다.
-다시 만들려면 다음을 실행합니다.
+`docs/REPORT.docx`와 `docs/REPORT.pdf`는 `docs/REPORT.md`에서 생성한
+전문 보고서입니다. 표지, 목차, 머리글/바닥글, 페이지 번호, 그림·표 캡션이
+포함되어 있습니다.
 
 ```bash
-pip install markdown
-python docs/make_pdf.py
+pip install python-docx pymupdf pillow
+python docs/make_report.py
+```
+
+PDF 변환에는 LibreOffice가 필요합니다. GUI 실행 화면을 다시 캡처하려면
+Xvfb·xterm·xdotool·ImageMagick 설치 후 다음을 실행합니다.
+
+```bash
+bash tests/make_captures.sh
 ```
 
 ---
@@ -243,6 +254,23 @@ chat_test.sh     PASS
 http_test.sh     PASS
 editor_test.sh   PASS
 ```
+
+### 실행 결과 캡처
+
+| 번호 | 내용 | 파일 |
+|---|---|---|
+| 1 | GitHub 저장소 | [`01_github.png`](docs/screenshots/01_github.png) |
+| 2 | 쓰레드 합계 | [`02_thread_basic.png`](docs/screenshots/02_thread_basic.png) |
+| 3 | 생산자-소비자 | [`03_bounded_buffer.png`](docs/screenshots/03_bounded_buffer.png) |
+| 4 | 부모/자식 쓰레드 | [`04_hello_threads.png`](docs/screenshots/04_hello_threads.png) |
+| 5 | TCP 에코 | [`05_socket_basic.png`](docs/screenshots/05_socket_basic.png) |
+| 6 | epoll 채팅 (서버+alice) | [`06_chat_server_alice.png`](docs/screenshots/06_chat_server_alice.png) |
+| 6 | epoll 채팅 (bob+carol) | [`06_chat_bob_carol.png`](docs/screenshots/06_chat_bob_carol.png) |
+| 7 | HTTP/CGI 터미널 | [`07_http_cgi.png`](docs/screenshots/07_http_cgi.png) |
+| 7 | HTTP 웹 페이지 | [`07_http_web.png`](docs/screenshots/07_http_web.png) |
+| 8 | GTK+ 위젯 | [`08_gtk_basic.png`](docs/screenshots/08_gtk_basic.png) |
+| 9 | GTK+ 편집기 | [`09_gtk_editor.png`](docs/screenshots/09_gtk_editor.png) |
+| - | 전체 자동 테스트 | [`11_all_tests.png`](docs/screenshots/11_all_tests.png) |
 
 ### 2번
 
