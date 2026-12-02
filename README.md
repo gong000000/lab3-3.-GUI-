@@ -86,8 +86,9 @@ make clean
 ### 보고서 PDF / DOCX
 
 `docs/REPORT.docx`와 `docs/REPORT.pdf`는 `docs/REPORT.md`에서 생성한
-전문 보고서입니다. 표지, 목차, 머리글/바닥글, 페이지 번호, 그림·표 캡션이
-포함되어 있습니다.
+보고서입니다. 과제 안내 PDF와 동일한 **1. 실습의 목표 / 2. 기초 지식 /
+3. 장비 / 4. 준비 사항 / 5. 실습 순서 / 6. 검토** 구성으로 작성하며,
+그림·표 캡션과 실제 소스 발췌를 포함합니다.
 
 ```bash
 pip install python-docx pymupdf pillow

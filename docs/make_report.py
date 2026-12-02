@@ -26,12 +26,7 @@ import pymupdf as fitz  # PyMuPDF
 from PIL import Image
 from docx import Document
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
-from docx.enum.text import (
-    WD_ALIGN_PARAGRAPH,
-    WD_LINE_SPACING,
-    WD_TAB_ALIGNMENT,
-    WD_TAB_LEADER,
-)
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -41,12 +36,12 @@ SOURCE = DOCS / "REPORT.md"
 DOCX_PATH = DOCS / "REPORT.docx"
 PDF_PATH = DOCS / "REPORT.pdf"
 
-BODY_FONT = "맑은 고딕"
+BODY_FONT = "바탕"
 CODE_FONT = "Consolas"
-ACCENT = RGBColor(0x1F, 0x38, 0x64)
-ACCENT2 = RGBColor(0x2E, 0x53, 0x95)
-MUTED = RGBColor(0x55, 0x5F, 0x6D)
-GRID = "B8C4D9"
+ACCENT = RGBColor(0x00, 0x00, 0x00)
+ACCENT2 = RGBColor(0x00, 0x00, 0x00)
+MUTED = RGBColor(0x40, 0x40, 0x40)
+GRID = "808080"
 
 CONTENT_WIDTH_CM = 16.6
 
@@ -54,32 +49,6 @@ CONTENT_WIDTH_CM = 16.6
 # ---------------------------------------------------------------------------
 # Markdown parser (REPORT.md의 부분집합)
 # ---------------------------------------------------------------------------
-def norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def strip_markup(text: str) -> str:
-    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-    text = re.sub(r"`([^`]+)`", r"\1", text)
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-    return text
-
-
-def parse_metadata(lines: list[str]) -> dict[str, str]:
-    metadata: dict[str, str] = {}
-    for line in lines:
-        if not line.strip().startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 2:
-            continue
-        key, value = cells
-        if set(key) <= {"-", ":", " "} or set(value) <= {"-", ":", " "}:
-            continue
-        metadata[key] = value
-    return metadata
-
-
 def is_table_separator(cells: list[str]) -> bool:
     return bool(cells) and all(re.fullmatch(r":?-{3,}:?", c.strip()) for c in cells)
 
@@ -207,30 +176,23 @@ def parse_blocks(lines: list[str]) -> list[tuple]:
 def load_report() -> tuple[str, dict[str, str], list[tuple]]:
     lines = SOURCE.read_text(encoding="utf-8").splitlines()
     title = "실습 3. 쓰레드, 소켓 및 GUI 프로그래밍"
-    for line in lines:
+    title_index = 0
+    for idx, line in enumerate(lines):
         if line.startswith("# "):
             title = line[2:].strip()
+            title_index = idx
             break
 
-    # 표지 메타데이터 표: 첫 번째 | ... | 블록
-    meta_start = None
-    for idx, line in enumerate(lines):
-        if line.strip().startswith("|"):
-            meta_start = idx
+    # 제목 다음, 첫 번째 ## 절 이전의 줄을 부제/작성자 정보로 사용한다.
+    body_start = len(lines)
+    for idx in range(title_index + 1, len(lines)):
+        if lines[idx].startswith("## "):
+            body_start = idx
             break
-    metadata: dict[str, str] = {}
-    body_start = 0
-    if meta_start is not None:
-        meta_lines = []
-        idx = meta_start
-        while idx < len(lines) and lines[idx].strip().startswith("|"):
-            meta_lines.append(lines[idx])
-            idx += 1
-        metadata = parse_metadata(meta_lines)
-        body_start = idx
 
-    while body_start < len(lines) and lines[body_start].strip() in ("", "---"):
-        body_start += 1
+    meta_lines = [line.strip() for line in lines[title_index + 1:body_start]
+                  if line.strip() and line.strip() != "---"]
+    metadata = {"meta": " / ".join(meta_lines)}
 
     blocks = parse_blocks(lines[body_start:])
     return title, metadata, blocks
@@ -267,18 +229,6 @@ def set_style_font(style, size=10.5, bold=None, color=None, name=BODY_FONT):
     rfonts.set(qn("w:ascii"), name)
     rfonts.set(qn("w:hAnsi"), name)
     rfonts.set(qn("w:eastAsia"), BODY_FONT)
-
-
-def add_bottom_border(paragraph, color="B8C4D9", size="6", space="2"):
-    ppr = paragraph._p.get_or_add_pPr()
-    pbdr = OxmlElement("w:pBdr")
-    bottom = OxmlElement("w:bottom")
-    bottom.set(qn("w:val"), "single")
-    bottom.set(qn("w:sz"), size)
-    bottom.set(qn("w:space"), space)
-    bottom.set(qn("w:color"), color)
-    pbdr.append(bottom)
-    ppr.append(pbdr)
 
 
 def shade_paragraph(paragraph, fill="F5F7FA"):
@@ -346,48 +296,6 @@ def mark_header_row(row):
 def mark_row_no_split(row):
     trpr = row._tr.get_or_add_trPr()
     trpr.append(OxmlElement("w:cantSplit"))
-
-
-def add_page_number(paragraph):
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = paragraph.add_run("– ")
-    set_run_font(run, size=8.5, color=MUTED)
-
-    fld_run = paragraph.add_run()
-    set_run_font(fld_run, size=8.5, color=MUTED)
-    begin = OxmlElement("w:fldChar")
-    begin.set(qn("w:fldCharType"), "begin")
-    instr = OxmlElement("w:instrText")
-    instr.set(qn("xml:space"), "preserve")
-    instr.text = " PAGE "
-    sep = OxmlElement("w:fldChar")
-    sep.set(qn("w:fldCharType"), "separate")
-    text = OxmlElement("w:t")
-    text.text = "1"
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    fld_run._r.append(begin)
-    fld_run._r.append(instr)
-    fld_run._r.append(sep)
-    fld_run._r.append(text)
-    fld_run._r.append(end)
-
-    run = paragraph.add_run(" –")
-    set_run_font(run, size=8.5, color=MUTED)
-
-
-def add_header(section, title, author):
-    header = section.header
-    p = header.paragraphs[0]
-    p.text = ""
-    p.paragraph_format.tab_stops.add_tab_stop(
-        Cm(CONTENT_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT
-    )
-    left = p.add_run(title)
-    set_run_font(left, size=8.5, color=MUTED)
-    right = p.add_run("\t" + author)
-    set_run_font(right, size=8.5, color=MUTED)
-    add_bottom_border(p, color="D8DEE9", size="4", space="2")
 
 
 def add_inline(paragraph, text, size=10.5, color=None, base_bold=False):
@@ -472,8 +380,8 @@ def add_code_block(doc, code):
     p.paragraph_format.space_after = Pt(8)
     p.paragraph_format.line_spacing = 1.0
     p.paragraph_format.keep_together = True
-    shade_paragraph(p, "F4F7FB")
-    add_paragraph_border(p, "D8DEE9", "4")
+    shade_paragraph(p, "F2F2F2")
+    add_paragraph_border(p, "BFBFBF", "4")
     lines = code.split("\n")
     for idx, line in enumerate(lines):
         run = p.add_run(line)
@@ -491,18 +399,23 @@ def add_table(doc, rows):
     cols = max(len(r) for r in rows)
     table = doc.add_table(rows=len(rows), cols=cols)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    table.autofit = True
+    table.autofit = False
     table.style = "Table Grid"
     set_table_borders(table)
 
     if cols == 2:
-        widths = [4.2, 12.4]
+        widths = [4.0, 13.0]
     elif cols == 3:
-        widths = [4.4, 4.8, 7.4]
+        widths = [4.2, 4.8, 8.0]
     elif cols == 4:
-        widths = [3.2, 4.8, 3.8, 4.8]
+        widths = [2.8, 5.8, 3.2, 5.2]
     else:
         widths = [CONTENT_WIDTH_CM / cols] * cols
+
+    for c_idx in range(cols):
+        table.columns[c_idx].width = Cm(
+            widths[c_idx] if c_idx < len(widths) else CONTENT_WIDTH_CM / cols
+        )
 
     for r_idx, row in enumerate(rows):
         cells = table.rows[r_idx].cells
@@ -519,11 +432,17 @@ def add_table(doc, rows):
             value = row[c_idx] if c_idx < len(row) else ""
             add_inline(p, value, size=9, base_bold=(r_idx == 0))
             if r_idx == 0:
-                shade_cell(cell, "DCE6F2")
+                shade_cell(cell, "E7E6E6")
             elif r_idx % 2 == 0:
-                shade_cell(cell, "F7F9FC")
+                shade_cell(cell, "F2F2F2")
         mark_row_no_split(table.rows[r_idx])
     mark_header_row(table.rows[0])
+
+    # 표가 페이지 경계에서 한두 행만 떨어져 나가지 않도록 묶는다.
+    for row in table.rows[:-1]:
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                paragraph.paragraph_format.keep_with_next = True
 
     spacer = doc.add_paragraph()
     spacer.paragraph_format.space_after = Pt(2)
@@ -568,194 +487,79 @@ def add_figure(doc, caption, image_path):
     cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
 
-def setup_document(doc, header_author=""):
+def setup_document(doc):
     section = doc.sections[0]
     section.page_width = Cm(21.0)
     section.page_height = Cm(29.7)
-    section.left_margin = Cm(2.2)
-    section.right_margin = Cm(2.2)
-    section.top_margin = Cm(2.5)
-    section.bottom_margin = Cm(2.2)
-    section.header_distance = Cm(1.0)
-    section.footer_distance = Cm(1.0)
-    section.different_first_page_header_footer = True
+    section.left_margin = Cm(2.0)
+    section.right_margin = Cm(2.0)
+    section.top_margin = Cm(2.0)
+    section.bottom_margin = Cm(2.0)
 
     normal = doc.styles["Normal"]
     set_style_font(normal, size=10.5)
-    normal.paragraph_format.line_spacing = 1.55
+    normal.paragraph_format.line_spacing = 1.5
     normal.paragraph_format.space_after = Pt(6)
     normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
     h1 = doc.styles["Heading 1"]
-    set_style_font(h1, size=16, bold=True, color=ACCENT)
-    h1.paragraph_format.space_before = Pt(18)
-    h1.paragraph_format.space_after = Pt(8)
+    set_style_font(h1, size=14, bold=True, color=ACCENT)
+    h1.paragraph_format.space_before = Pt(16)
+    h1.paragraph_format.space_after = Pt(6)
     h1.paragraph_format.keep_with_next = True
 
     h2 = doc.styles["Heading 2"]
-    set_style_font(h2, size=12.5, bold=True, color=ACCENT2)
-    h2.paragraph_format.space_before = Pt(13)
-    h2.paragraph_format.space_after = Pt(5)
+    set_style_font(h2, size=11.5, bold=True, color=ACCENT2)
+    h2.paragraph_format.space_before = Pt(12)
+    h2.paragraph_format.space_after = Pt(4)
     h2.paragraph_format.keep_with_next = True
 
     h3 = doc.styles["Heading 3"]
-    set_style_font(h3, size=11, bold=True, color=ACCENT2)
-    h3.paragraph_format.space_before = Pt(10)
-    h3.paragraph_format.space_after = Pt(4)
+    set_style_font(h3, size=10.5, bold=True, color=ACCENT2)
+    h3.paragraph_format.space_before = Pt(9)
+    h3.paragraph_format.space_after = Pt(3)
     h3.paragraph_format.keep_with_next = True
 
     for style_name in ("List Bullet", "List Number"):
         style = doc.styles[style_name]
         set_style_font(style, size=10.3)
 
-    add_header(section, "Lab 3. 쓰레드, 소켓 및 GUI 프로그래밍", header_author)
-    add_page_number(section.footer.paragraphs[0])
-
-    # Word가 문서를 열 때 PAGE 필드를 갱신하도록 설정
-    settings = doc.settings.element
-    update = OxmlElement("w:updateFields")
-    update.set(qn("w:val"), "true")
-    settings.append(update)
-
-    doc.core_properties.title = "실습 3. 쓰레드, 소켓 및 GUI 프로그래밍 결과 보고서"
+    doc.core_properties.title = "실습 3. 쓰레드, 소켓 및 GUI 프로그래밍"
     doc.core_properties.author = "류동엽"
     doc.core_properties.subject = "시스템 프로그래밍 Lab 3"
     doc.core_properties.keywords = "pthread, socket, epoll, HTTP, CGI, GTK"
 
 
-def add_cover(doc, title, metadata):
-    for _ in range(3):
-        p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(0)
-
+def add_title(doc, title, metadata):
     p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = p.add_run("시스템 프로그래밍 실습 보고서")
-    set_run_font(run, size=12, bold=False, color=MUTED)
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(28)
-    p.paragraph_format.space_after = Pt(2)
-    run = p.add_run("Lab 3")
-    set_run_font(run, size=18, bold=True, color=ACCENT2)
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(8)
-    run = p.add_run("쓰레드, 소켓 및 GUI 프로그래밍")
-    set_run_font(run, size=24, bold=True, color=ACCENT)
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_after = Pt(18)
-    run = p.add_run("결과 보고서")
-    set_run_font(run, size=15, bold=False, color=MUTED)
-
-    line = doc.add_paragraph()
-    line.paragraph_format.space_before = Pt(6)
-    line.paragraph_format.space_after = Pt(26)
-    add_bottom_border(line, color="1F3864", size="12", space="1")
-
-    values = [
-        ("이름", metadata.get("이름", "류동엽")),
-        ("학번", metadata.get("학번", "20223154")),
-        ("전공", metadata.get("전공", "컴퓨터소프트웨어공학과")),
-        ("과목", metadata.get("과목", "시스템 프로그래밍")),
-        ("제출일", metadata.get("제출일", "2026. 12. 01.")),
-    ]
-
-    table = doc.add_table(rows=len(values), cols=2)
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    table.autofit = False
-    tblpr = table._tbl.tblPr
-    borders = OxmlElement("w:tblBorders")
-    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        el = OxmlElement(f"w:{edge}")
-        el.set(qn("w:val"), "none")
-        borders.append(el)
-    tblpr.append(borders)
-
-    for idx, (key, value) in enumerate(values):
-        row = table.rows[idx]
-        row.cells[0].width = Cm(3.2)
-        row.cells[1].width = Cm(7.4)
-        for cell in row.cells:
-            set_cell_margins(cell, top=60, bottom=60, left=40, right=40)
-        p0 = row.cells[0].paragraphs[0]
-        p0.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        r0 = p0.add_run(key + " :")
-        set_run_font(r0, size=10.5, bold=True, color=ACCENT)
-        p1 = row.cells[1].paragraphs[0]
-        p1.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        r1 = p1.add_run(value)
-        set_run_font(r1, size=10.5, color=RGBColor(0x22, 0x22, 0x22))
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(26)
-    repo = metadata.get("저장소", "https://github.com/gong000000/lab3-3.-GUI-.git")
-    run = p.add_run(repo)
-    set_run_font(run, size=8.5, color=MUTED)
-    run.font.underline = True
-
-    doc.add_page_break()
-
-
-def add_toc(doc, headings, page_map):
-    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.space_before = Pt(0)
-    p.paragraph_format.space_after = Pt(8)
-    run = p.add_run("목차")
-    set_run_font(run, size=20, bold=True, color=ACCENT)
-    add_bottom_border(p, color="1F3864", size="10", space="2")
+    p.paragraph_format.space_after = Pt(4)
+    run = p.add_run(title)
+    set_run_font(run, size=16, bold=True, color=ACCENT)
 
-    for level, title in headings:
-        if level > 2:
-            continue
-        text = strip_markup(title)
-        page = page_map.get(norm(text), "00")
+    meta = metadata.get("meta", "")
+    if meta:
         p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(2 if level == 1 else 0)
-        p.paragraph_format.space_after = Pt(0)
-        p.paragraph_format.line_spacing = 0.95
-        if level == 2:
-            p.paragraph_format.left_indent = Cm(0.7)
-        p.paragraph_format.tab_stops.add_tab_stop(
-            Cm(CONTENT_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS
-        )
-        r1 = p.add_run(text)
-        set_run_font(r1, size=10.2 if level == 1 else 9.4,
-                     bold=(level == 1), color=RGBColor(0x22, 0x22, 0x22))
-        r2 = p.add_run("\t" + str(page))
-        set_run_font(r2, size=9.2, bold=False, color=MUTED)
-
-    doc.add_page_break()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(18)
+        run = p.add_run(meta)
+        set_run_font(run, size=9, color=MUTED)
 
 
 def add_heading_block(doc, level, text):
-    if level == 1 and text.startswith("부록"):
-        doc.add_page_break()
     p = doc.add_paragraph(style=f"Heading {level}")
     p.paragraph_format.keep_with_next = True
-    add_inline(p, text, size={1: 16, 2: 12.5, 3: 11}[level],
-               color=ACCENT if level == 1 else ACCENT2, base_bold=True)
-    if level == 1:
-        add_bottom_border(p, color="B8C4D9", size="6", space="3")
+    add_inline(p, text, size={1: 14, 2: 11.5, 3: 10.5}[level],
+               color=ACCENT, base_bold=True)
     return p
 
 
-def build_docx(title, metadata, blocks, page_map):
+def build_docx(title, metadata, blocks):
     doc = Document()
-    author = f"{metadata.get('이름', '류동엽')} ({metadata.get('학번', '20223154')})"
-    setup_document(doc, author)
-    add_cover(doc, title, metadata)
-
-    headings = [(level, text) for kind, level, text in
-                [b for b in blocks if b[0] == "heading"]
-                if level <= 2]
-    add_toc(doc, headings, page_map)
+    setup_document(doc)
+    add_title(doc, title, metadata)
 
     for block in blocks:
         kind = block[0]
@@ -781,7 +585,7 @@ def build_docx(title, metadata, blocks, page_map):
             add_figure(doc, caption, path)
 
     doc.save(DOCX_PATH)
-    return headings
+    return
 
 
 # ---------------------------------------------------------------------------
@@ -834,47 +638,12 @@ def convert_pdf():
     return False
 
 
-def extract_pages(headings) -> dict[str, int]:
-    doc = fitz.open(PDF_PATH)
-    mapping: dict[str, int] = {}
-    for item in doc.get_toc():
-        level, text, page = item
-        if level <= 2:
-            mapping.setdefault(norm(text), int(page))
-    doc.close()
-
-    # 누락된 제목은 PDF 텍스트에서 보조 검색 (목차 페이지는 건너뛴다)
-    missing = [norm(strip_markup(t)) for _, t in headings
-               if norm(strip_markup(t)) not in mapping]
-    if missing:
-        doc = fitz.open(PDF_PATH)
-        start = min(3, len(doc))
-        for title in missing:
-            for index in range(start, len(doc)):
-                text = norm(doc[index].get_text("text"))
-                if title and title in text:
-                    mapping[title] = index + 1
-                    break
-        doc.close()
-    return mapping
-
-
 def main():
     title, metadata, blocks = load_report()
-    headings = [(block[1], block[2]) for block in blocks if block[0] == "heading"]
+    build_docx(title, metadata, blocks)
+    if not convert_pdf():
+        sys.exit(1)
 
-    page_map: dict[str, int] = {}
-    for attempt in range(4):
-        build_docx(title, metadata, blocks, page_map)
-        if not convert_pdf():
-            sys.exit(1)
-        new_map = extract_pages(headings)
-        print(f"[pass {attempt + 1}] toc entries={len(new_map)} pages={fitz.open(PDF_PATH).page_count}")
-        if new_map == page_map:
-            break
-        page_map = new_map
-
-    # 실제 PDF 쪽수와 목차 페이지 번호 일치 여부 확인
     doc = fitz.open(PDF_PATH)
     print(f"생성 완료: {PDF_PATH} ({doc.page_count} pages)")
     print(f"DOCX: {DOCX_PATH}")
