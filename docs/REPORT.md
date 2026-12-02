@@ -233,10 +233,12 @@ make
 
 #### 5.1.1 저장소 구조
 
-저장소는 소스와 산출물을 분리하였다. `c/`에는 C 소스와 HTTP 문서 루트가,
-`cgi/`에는 CGI 소스가, `docs/`에는 보고서와 실행 캡처가, `tests/`에는 자동
-테스트가 위치한다. 빌드 산출물인 `c/bin/`과 `c/www/cgi-bin/echo.cgi`는
-`.gitignore`로 제외하여 소스 저장소가 실행 파일로 오염되지 않도록 하였다.
+저장소는 소스와 산출물을 분리하였다. `c/`에는 C 소스와 HTTP 문서 루트,
+`cgi/`에는 CGI 소스, `docs/`에는 보고서와 실행 캡처, `tests/`에는 자동
+테스트가 위치한다. 빌드 산출물 `c/bin/`과 `c/www/cgi-bin/echo.cgi`는
+`.gitignore`로 제외하였다.
+
+저장소: **https://github.com/gong000000/lab3-3.-GUI-.git** (기본 브랜치 `main`)
 
 ```text
 lab3/
